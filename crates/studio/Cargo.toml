@@ -1,0 +1,26 @@
+[package]
+name = "studio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+studio-core = { path = "../core" }
+studio-render = { path = "../render" }
+eframe = "0.38"
+rfd = "0.18"
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", features = ["rt", "io-std", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tiny-skia = "0.12"
+
+[dev-dependencies]
+rmcp = { version = "3.17", default-features = false, features = ["client", "server", "transport-io", "transport-child-process"] }
+tokio = { version = "1", features = ["rt", "macros", "process"] }
+
+[[bin]]
+name = "motion-studio"
+path = "src/main.rs"

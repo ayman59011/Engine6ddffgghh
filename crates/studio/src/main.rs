@@ -1,0 +1,33 @@
+//! `motion-studio [project.json]` opens the window.
+//! `motion-studio mcp [project.json]` serves AI apps over MCP on stdin and stdout.
+//! `motion-studio render project.json out.mp4` exports without a window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod current;
+mod mcp;
+
+use std::path::PathBuf;
+use studio_core::Store;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("mcp") => mcp::serve(args.get(1).map(PathBuf::from)),
+        Some("render") => render(&args[1..]),
+        first => app::run(first.map(PathBuf::from)),
+    };
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn render(args: &[String]) -> Result<(), String> {
+    let [project, out] = args else { return Err("usage: render <project.json> <out.mp4|gif|png>".into()) };
+    if !std::path::Path::new(project).is_file() {
+        return Err(format!("no project at {project}"));
+    }
+    let store = Store::open(project)?;
+    studio_render::export(&store.load()?, store.dir(), out.as_ref(), 0.0, &mut |_| true)
+}

@@ -1,0 +1,50 @@
+//! Drives the real program as an AI app would.
+use rmcp::model::CallToolRequestParams;
+use rmcp::transport::TokioChildProcess;
+use rmcp::ServiceExt;
+use serde_json::{json, Value};
+
+#[tokio::test]
+async fn an_ai_app_can_build_preview_and_export_a_video() {
+    let home = std::env::temp_dir().join(format!("studio-mcp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_motion-studio"));
+    command.arg("mcp").env("MOTION_STUDIO_HOME", &home);
+    let client = ().serve(TokioChildProcess::new(command).unwrap()).await.unwrap();
+
+    let tools = client.list_all_tools().await.unwrap();
+    let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
+    names.sort();
+    assert_eq!(names, ["edit", "export", "get_project", "new_project", "preview", "redo", "undo"]);
+
+    let call = |name: &'static str, args: Value| {
+        let params = CallToolRequestParams::new(name).with_arguments(args.as_object().cloned().unwrap());
+        let peer = client.peer().clone();
+        async move {
+            let result = peer.call_tool(params).await.unwrap();
+            (result.is_error == Some(true), serde_json::to_value(&result.content).unwrap())
+        }
+    };
+
+    assert!(!call("new_project", json!({ "name": "فيديو" })).await.0);
+    let edit = json!({ "commands": [
+        { "op": "set_canvas", "width": 320, "height": 180, "fps": 10, "duration": 1.0 },
+        { "op": "template", "name": "intro", "title": "مرحبا بالعالم" },
+        { "op": "add_layer", "layer": { "content": { "type": "ellipse", "width": 40, "height": 40, "color": "#00ff00" } } },
+    ] });
+    let (failed, answer) = call("edit", edit).await;
+    assert!(!failed, "{answer}");
+
+    let (failed, answer) = call("preview", json!({ "t": 0.9 })).await;
+    assert!(!failed && answer[0]["type"] == "image", "{answer}");
+
+    let (failed, answer) = call("export", json!({ "filename": "out.mp4" })).await;
+    assert!(!failed, "{answer}");
+    assert!(home.join("exports/out.mp4").metadata().unwrap().len() > 1000);
+
+    // Mistakes come back as errors the model can read, and nothing escapes the folder.
+    assert!(call("edit", json!({ "commands": [{ "op": "remove_layer", "id": 999 }] })).await.0);
+    assert!(call("export", json!({ "filename": "../x.mp4" })).await.0);
+    assert!(call("new_project", json!({ "name": "../x" })).await.0);
+    client.cancel().await.unwrap();
+}

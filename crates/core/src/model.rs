@@ -1,0 +1,260 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// Longest canvas side and longest project, to keep renders within memory and time.
+pub const MAX_SIDE: u32 = 4096;
+pub const MAX_SECONDS: f32 = 600.0;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// Seconds.
+    pub duration: f32,
+    /// `#rrggbb` or `#rrggbbaa`.
+    pub background: String,
+    /// Bottom layer first.
+    pub layers: Vec<Layer>,
+    pub next_id: u64,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            name: "Untitled".into(),
+            width: 1280,
+            height: 720,
+            fps: 30,
+            duration: 5.0,
+            background: "#101018".into(),
+            layers: Vec::new(),
+            next_id: 1,
+        }
+    }
+}
+
+impl Project {
+    pub fn layer(&self, id: u64) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+    pub fn frame_count(&self) -> u32 {
+        (self.duration * self.fps as f32).round().max(1.0) as u32
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: u64,
+    pub name: String,
+    pub content: Content,
+    pub start: f32,
+    pub end: f32,
+    pub visible: bool,
+    /// Centre of the layer on the canvas, in pixels.
+    pub x: Track,
+    pub y: Track,
+    pub scale: Track,
+    /// Degrees, clockwise.
+    pub rotation: Track,
+    /// 0 to 1.
+    pub opacity: Track,
+    pub blend: Blend,
+    pub effects: Vec<Effect>,
+}
+
+impl Layer {
+    pub fn active(&self, t: f32) -> bool {
+        self.visible && t >= self.start && t < self.end
+    }
+    pub fn track(&self, p: Prop) -> &Track {
+        match p {
+            Prop::X => &self.x,
+            Prop::Y => &self.y,
+            Prop::Scale => &self.scale,
+            Prop::Rotation => &self.rotation,
+            Prop::Opacity => &self.opacity,
+        }
+    }
+    pub fn track_mut(&mut self, p: Prop) -> &mut Track {
+        match p {
+            Prop::X => &mut self.x,
+            Prop::Y => &mut self.y,
+            Prop::Scale => &mut self.scale,
+            Prop::Rotation => &mut self.rotation,
+            Prop::Opacity => &mut self.opacity,
+        }
+    }
+}
+
+/// What a layer shows. File paths are relative to the project's folder, or absolute.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Rect {
+        width: f32,
+        height: f32,
+        color: String,
+        #[serde(default)]
+        radius: f32,
+    },
+    Ellipse {
+        width: f32,
+        height: f32,
+        color: String,
+    },
+    Text {
+        text: String,
+        size: f32,
+        color: String,
+    },
+    Image {
+        path: String,
+    },
+    Video {
+        path: String,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default = "one")]
+        volume: f32,
+    },
+    Audio {
+        path: String,
+        #[serde(default)]
+        offset: f32,
+        #[serde(default = "one")]
+        volume: f32,
+    },
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    #[default]
+    Normal,
+    Multiply,
+    Screen,
+    Overlay,
+    Add,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Effect {
+    /// -1 to 1.
+    Brightness {
+        amount: f32,
+    },
+    /// -1 to 1.
+    Contrast {
+        amount: f32,
+    },
+    /// -1 (grey) to 1.
+    Saturation {
+        amount: f32,
+    },
+    Invert,
+    /// Pixels.
+    Blur {
+        radius: f32,
+    },
+    Tint {
+        color: String,
+        amount: f32,
+    },
+    /// Makes pixels near `color` transparent (green screen). Tolerance 0 to 1.
+    ChromaKey {
+        color: String,
+        tolerance: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Prop {
+    X,
+    Y,
+    Scale,
+    Rotation,
+    Opacity,
+}
+
+impl Prop {
+    pub const ALL: [Prop; 5] = [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Ease {
+    Linear,
+    EaseIn,
+    EaseOut,
+    #[default]
+    EaseInOut,
+    Back,
+    Hold,
+}
+
+impl Ease {
+    fn apply(self, t: f32) -> f32 {
+        match self {
+            Ease::Linear => t,
+            Ease::EaseIn => t * t * t,
+            Ease::EaseOut => 1.0 - (1.0 - t).powi(3),
+            Ease::EaseInOut => t * t * (3.0 - 2.0 * t),
+            Ease::Back => {
+                let u = t - 1.0;
+                1.0 + 2.70158 * u * u * u + 1.70158 * u * u
+            }
+            Ease::Hold => 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Key {
+    /// Seconds on the project timeline.
+    pub t: f32,
+    pub v: f32,
+    /// Shapes the movement from this key to the next.
+    pub ease: Ease,
+}
+
+/// A value that is constant, or animated once it has keys.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub value: f32,
+    #[serde(default)]
+    pub keys: Vec<Key>,
+}
+
+impl Track {
+    pub fn fixed(value: f32) -> Self {
+        Self { value, keys: Vec::new() }
+    }
+    pub fn at(&self, t: f32) -> f32 {
+        let (Some(first), Some(last)) = (self.keys.first(), self.keys.last()) else {
+            return self.value;
+        };
+        if t <= first.t {
+            return first.v;
+        }
+        if t >= last.t {
+            return last.v;
+        }
+        let i = self.keys.partition_point(|k| k.t <= t);
+        let (a, b) = (self.keys[i - 1], self.keys[i]);
+        a.v + (b.v - a.v) * a.ease.apply((t - a.t) / (b.t - a.t))
+    }
+    /// Adds a key, replacing one at the same moment.
+    pub fn set_key(&mut self, key: Key) {
+        self.keys.retain(|k| (k.t - key.t).abs() > 1e-3);
+        let i = self.keys.partition_point(|k| k.t < key.t);
+        self.keys.insert(i, key);
+    }
+}
