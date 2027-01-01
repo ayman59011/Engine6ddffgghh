@@ -34,5 +34,7 @@ fn the_last_frame_stays_after_the_end_of_a_file() {
     p.layers[0].reverse = true;
     let mut r = Renderer::new(&d);
     assert!(blue(&mut r, &p, 0.0) && blue(&mut r, &p, 9.0) && !blue(&mut r, &p, 11.5));
-    std::fs::remove_dir_all(d).unwrap();
+    // Windows can hold the video for a moment longer than its reader lives.
+    drop(r);
+    let _ = std::fs::remove_dir_all(d);
 }
