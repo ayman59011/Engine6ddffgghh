@@ -6,17 +6,44 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::SystemTime;
 use tiny_skia::{IntSize, Pixmap};
 
+/// The largest video.
 const MAX_PIXELS: u64 = 4096 * 4096;
 
 /// The `ffmpeg` or `ffprobe` beside this program if there is one, else on PATH.
 pub fn tool(name: &str) -> Command {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(&file))).filter(|p| p.is_file());
+    #[cfg(windows)]
+    let beside = beside.or_else(|| winget(&file));
     #[allow(unused_mut)]
     let mut command = Command::new(beside.unwrap_or_else(|| file.into()));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no console window
     command
+}
+
+/// Where winget puts ffmpeg. A program that is already running does not see the new PATH.
+#[cfg(windows)]
+fn winget(file: &str) -> Option<PathBuf> {
+    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Microsoft").join("WinGet");
+    let link = root.join("Links").join(file);
+    if link.is_file() {
+        return Some(link);
+    }
+    let folders = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    folders(root.join("Packages"))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Gyan.FFmpeg")))
+        .flat_map(folders)
+        .map(|p| p.join("bin").join(file))
+        .find(|p| p.is_file())
+}
+
+/// Whether video and sound can be used on this computer.
+pub fn available() -> bool {
+    let runs = |name| {
+        tool(name).arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    };
+    runs("ffmpeg") && runs("ffprobe")
 }
 
 /// An input argument that ffmpeg reads as a plain local file.
@@ -30,6 +57,8 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub has_audio: bool,
+    /// Seconds, or 0 if the file does not say.
+    pub duration: f32,
 }
 
 pub fn probe(path: &Path) -> Result<Info, String> {
@@ -37,13 +66,14 @@ pub fn probe(path: &Path) -> Result<Info, String> {
         return Err(format!("file not found: {}", path.display()));
     }
     let out = tool("ffprobe")
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-show_streams", "-of", "json"])
+        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-show_streams", "-show_format", "-of", "json"])
         .arg(input(path))
         .output()
         .map_err(|e| format!("video and audio need ffmpeg installed ({e})"))?;
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let streams = json["streams"].as_array().ok_or("not a media file")?;
-    let mut info = Info { width: 0, height: 0, has_audio: false };
+    let mut info = Info { width: 0, height: 0, has_audio: false, duration: 0.0 };
+    info.duration = json["format"]["duration"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0.0);
     for s in streams {
         match s["codec_type"].as_str() {
             Some("audio") => info.has_audio = true,
@@ -130,34 +160,70 @@ fn premultiply(mut data: Vec<u8>, w: u32, h: u32) -> Result<Pixmap, String> {
     IntSize::from_wh(w, h).and_then(|s| Pixmap::from_vec(data, s)).ok_or_else(|| "bad picture size".into())
 }
 
+/// Number of the frame that shows `seconds` into a file.
+pub fn frame_number(seconds: f32, fps: u32) -> u64 {
+    (seconds as f64 * fps as f64 + 1e-3).floor() as u64
+}
+
+/// Frames read together when a video plays backwards.
+const BACKWARDS: u64 = 12;
+
+/// Frames read ahead for playing backwards: which file, rate and size, and the first frame's number.
+type Batch = ((PathBuf, u32, (u32, u32)), u64, Vec<Pixmap>);
+
 #[derive(Default)]
 pub struct Media {
-    images: HashMap<PathBuf, (Option<SystemTime>, Pixmap)>,
+    images: HashMap<PathBuf, (Option<SystemTime>, f32, Pixmap)>,
     sizes: HashMap<PathBuf, (u32, u32)>,
     videos: HashMap<u64, Decoder>,
+    batches: HashMap<u64, Batch>,
+}
+
+fn scaled(v: u32, density: f32) -> u32 {
+    ((v as f32 * density).round() as u32).max(1)
 }
 
 impl Media {
-    pub fn image(&mut self, path: &Path) -> Result<Pixmap, String> {
+    /// Closes the decoders of other layers.
+    pub fn keep(&mut self, wanted: impl Fn(u64) -> bool) {
+        self.videos.retain(|id, _| wanted(*id));
+        self.batches.retain(|id, _| wanted(*id));
+    }
+
+    /// The picture at `density` times its size.
+    pub fn image(&mut self, path: &Path, density: f32) -> Result<Pixmap, String> {
         let changed =
             std::fs::metadata(path).map_err(|_| format!("file not found: {}", path.display()))?.modified().ok();
-        if let Some((when, pix)) = self.images.get(path) {
-            if *when == changed {
+        if let Some((when, d, pix)) = self.images.get(path) {
+            if *when == changed && *d == density {
                 return Ok(pix.clone());
             }
         }
         let (w, h) = image::image_dimensions(path).map_err(|e| e.to_string())?;
-        if w as u64 * h as u64 > MAX_PIXELS {
-            return Err("the picture is larger than 4096 x 4096 pixels".into());
+        if w as u64 * h as u64 > MAX_PIXELS * 3 {
+            return Err("the picture is larger than 50 megapixels".into());
         }
-        let pix = premultiply(image::open(path).map_err(|e| e.to_string())?.to_rgba8().into_raw(), w, h)?;
-        self.images.insert(path.to_path_buf(), (changed, pix.clone()));
+        let mut picture = image::open(path).map_err(|e| e.to_string())?;
+        if density < 1.0 {
+            picture = picture.thumbnail_exact(scaled(w, density), scaled(h, density));
+        }
+        let (w, h) = (picture.width(), picture.height());
+        let pix = premultiply(picture.to_rgba8().into_raw(), w, h)?;
+        self.images.insert(path.to_path_buf(), (changed, density, pix.clone()));
         Ok(pix)
     }
 
-    pub fn video(&mut self, layer: u64, path: &Path, seconds: f32, fps: u32) -> Result<Pixmap, String> {
-        let want = (seconds as f64 * fps as f64 + 1e-3).floor() as u64;
-        let size = match self.sizes.get(path) {
+    /// Frame `want` of a video at `density` times its size.
+    pub fn video(
+        &mut self,
+        layer: u64,
+        path: &Path,
+        want: u64,
+        fps: u32,
+        density: f32,
+        backwards: bool,
+    ) -> Result<Pixmap, String> {
+        let (w, h) = match self.sizes.get(path) {
             Some(s) => *s,
             None => {
                 let info = probe(path)?;
@@ -168,9 +234,26 @@ impl Media {
                 (info.width, info.height)
             }
         };
+        let size = (scaled(w, density), scaled(h, density));
+        if backwards {
+            let of = (path.to_path_buf(), fps, size);
+            let ready = self
+                .batches
+                .get(&layer)
+                .is_some_and(|(o, first, frames)| *o == of && want >= *first && want < first + frames.len() as u64);
+            if !ready {
+                let first = want.saturating_sub(BACKWARDS - 1);
+                let mut decoder = Decoder::start(path, fps, first, size)?;
+                let frames = (first..=want).map(|n| decoder.read(n)).collect::<Result<Vec<_>, _>>()?;
+                self.batches.insert(layer, (of, first, frames));
+            }
+            let (_, first, frames) = self.batches.get(&layer).ok_or("no frames")?;
+            return Ok(frames[(want - first) as usize].clone());
+        }
         let reuse = self.videos.get(&layer).is_some_and(|d| {
             d.path == path
                 && d.fps == fps
+                && d.size == size
                 && (d.last.as_ref().is_some_and(|l| l.0 == want) || (want >= d.next && want < d.next + fps as u64 * 2))
         });
         if !reuse {
@@ -179,3 +262,25 @@ impl Media {
         self.videos.get_mut(&layer).ok_or("no decoder")?.read(want)
     }
 }
+
+/// A small picture of a file, `seconds` into it, for the library and the timeline.
+pub fn thumbnail(path: &Path, seconds: f32, height: u32) -> Result<Pixmap, String> {
+    let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if IMAGES.contains(&kind.as_str()) {
+        let small = image::open(path).map_err(|e| e.to_string())?.thumbnail(height * 4, height).to_rgba8();
+        let (w, h) = small.dimensions();
+        return premultiply(small.into_raw(), w, h);
+    }
+    let info = probe(path)?;
+    if info.width == 0 {
+        return Err("no picture in this file".into());
+    }
+    let size = (scaled(info.width, height as f32 / info.height.max(1) as f32), height);
+    let first = frame_number(seconds, 10);
+    Decoder::start(path, 10, first, size)?.read(first)
+}
+
+/// File types that the app opens.
+pub const IMAGES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+pub const VIDEOS: [&str; 6] = ["mp4", "mov", "mkv", "webm", "avi", "m4v"];
+pub const SOUNDS: [&str; 6] = ["mp3", "wav", "ogg", "m4a", "flac", "aac"];

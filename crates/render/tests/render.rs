@@ -1,8 +1,8 @@
 use studio_core::*;
-use studio_render::{export, Renderer};
+use studio_render::{export, Options, Renderer};
 
 fn add(p: &mut Project, content: Content) -> u64 {
-    let layer = LayerSpec { content, name: None, start: None, end: None, x: None, y: None };
+    let layer = LayerSpec { content, ..LayerSpec::default() };
     apply(p, Command::AddLayer { layer }).unwrap().unwrap()
 }
 
@@ -59,7 +59,7 @@ fn mp4_with_video_and_sound_round_trips() {
             assert!(rgb(&r.frame(&p, t, 1.0).unwrap(), 50, 30)[0] > 200, "frame at {t}");
         }
     }
-    export(&p, &d, &d.join("out.mp4"), 0.0, &mut |_| true).unwrap();
+    export(&p, &d, &d.join("out.mp4"), Options::default(), &mut |_| true).unwrap();
     let streams = std::process::Command::new("ffprobe")
         .args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"])
         .arg(d.join("out.mp4"))
@@ -75,10 +75,10 @@ fn gif_png_and_cancel() {
     let mut p = small();
     add(&mut p, Content::Ellipse { width: 30.0, height: 30.0, color: "#00ff00".into() });
     for name in ["a.gif", "a.png"] {
-        export(&p, &d, &d.join(name), 0.0, &mut |_| true).unwrap();
+        export(&p, &d, &d.join(name), Options::default(), &mut |_| true).unwrap();
         assert!(d.join(name).metadata().unwrap().len() > 0);
     }
-    assert!(export(&p, &d, &d.join("b.mp4"), 0.0, &mut |_| false).is_err());
+    assert!(export(&p, &d, &d.join("b.mp4"), Options::default(), &mut |_| false).is_err());
     assert!(!d.join("b.mp4").exists() && !d.join("b.part.mp4").exists());
 }
 
@@ -123,7 +123,7 @@ fn mix_follows_speed_fade_and_start_point() {
     assert!(loud(0.5) > 1000 && loud(2.85) < loud(0.5) / 2, "{} {}", loud(0.5), loud(2.85));
     let peaks = studio_render::audio::waveform(&d.join("a.wav")).unwrap();
     assert!((99..=101).contains(&peaks.len()) && peaks[50] > 0.05, "{}", peaks.len());
-    export(&p, &d, &d.join("o.mp4"), 0.0, &mut |_| true).unwrap();
+    export(&p, &d, &d.join("o.mp4"), Options::default(), &mut |_| true).unwrap();
 }
 
 #[test]
@@ -181,8 +181,112 @@ fn every_font_and_effect_changes_the_picture() {
         Effect::Temperature { amount: 1.0 },
         Effect::Vignette { amount: 1.0 },
         Effect::Pixelate { size: 10.0 },
+        Effect::Sharpen { amount: 1.0 },
+        Effect::Glow { radius: 10.0, amount: 1.0 },
+        Effect::Grain { amount: 1.0 },
+        Effect::RgbSplit { amount: 4.0 },
+        Effect::Levels { shadows: 0.0, midtones: 0.5, highlights: 0.0 },
     ] {
         apply(&mut p, Command::SetEffects { id, effects: vec![effect.clone()] }).unwrap();
         assert_ne!(r.frame(&p, 0.0, 1.0).unwrap().data(), plain, "{effect:?}");
     }
+}
+
+#[test]
+fn shapes_gradients_flips_motion_and_drawings() {
+    let mut r = Renderer::new(".");
+    for kind in ShapeKind::ALL {
+        let mut p = small();
+        let id = add(&mut p, Content::Shape { kind, width: 40.0, height: 30.0, color: "#ff0000".into() });
+        assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 31), [255, 0, 0], "{kind:?}");
+        for motion in MotionKind::ALL {
+            let motion = Some(Motion { kind: motion, amount: 1.0, speed: 0.6 });
+            apply(&mut p, Command::SetMotion { id, motion }).unwrap();
+            let (a, b) = (r.frame(&p, 0.0, 1.0).unwrap(), r.frame(&p, 0.3, 1.0).unwrap());
+            assert_ne!(a.data(), b.data(), "{motion:?}");
+        }
+    }
+    let mut p = small();
+    let id = add(&mut p, Content::Rect { width: 40.0, height: 20.0, color: "#ffffff".into(), radius: 0.0 });
+    let gradient = Some(Gradient { from: "#ff0000".into(), to: "#0000ff".into(), angle: 0.0 });
+    apply(&mut p, Command::SetGradient { id, gradient }).unwrap();
+    let f = r.frame(&p, 0.0, 1.0).unwrap();
+    assert!(rgb(&f, 32, 30)[0] > 200 && rgb(&f, 68, 30)[2] > 200);
+    apply(&mut p, Command::SetFlags { id, flags: Flags { flip_x: Some(true), ..Flags::default() } }).unwrap();
+    assert!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 32, 30)[2] > 200);
+
+    let mut p = small();
+    let strokes = vec![Stroke { color: "#00ff00".into(), width: 6.0, points: vec![[10.0, 10.0], [90.0, 10.0]] }];
+    add(&mut p, Content::Drawing { width: 100.0, height: 60.0, strokes });
+    assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 10), [0, 255, 0]);
+}
+
+#[test]
+fn text_styles_and_reveal() {
+    let mut r = Renderer::new(".");
+    let ink = |f: &tiny_skia::Pixmap| f.pixels().iter().filter(|c| c.red() > 128).count();
+    for font in FONTS {
+        let mut p = small();
+        let text = "مرحبا بك".into();
+        let id = add(&mut p, Content::Text { text, size: 20.0, color: "#ffffff".into(), font: font.into() });
+        let plain = ink(&r.frame(&p, 0.9, 1.0).unwrap());
+        let text_style = TextStyle { bold: true, reveal: Reveal::Letters, reveal_seconds: 0.8, ..TextStyle::default() };
+        apply(&mut p, Command::SetTextStyle { id, text_style }).unwrap();
+        let steps = [0.0, 0.4, 0.9].map(|t| ink(&r.frame(&p, t, 1.0).unwrap()));
+        assert!(steps[0] == 0 && steps[1] > 0 && steps[1] < steps[2] && steps[2] > plain, "{font} {plain} {steps:?}");
+    }
+}
+
+#[test]
+fn reverse_freeze_keyed_volume_and_small_previews() {
+    let d = dir("rev");
+    // Black, then white after one second, with a tone.
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=64x48:r=10:d=1"])
+        .args(["-f", "lavfi", "-i", "color=white:s=64x48:r=10:d=1", "-f", "lavfi", "-i", "sine=d=2"])
+        .args(["-filter_complex", "[0:v][1:v]concat=n=2[v]", "-map", "[v]", "-map", "2:a", "-pix_fmt", "yuv420p"])
+        .arg(d.join("bw.mp4"))
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let mut p = Project { duration: 2.0, ..small() };
+    let id = add(&mut p, Content::Video { path: "bw.mp4".into(), offset: 0.0, volume: 1.0 });
+    let mut r = Renderer::new(&d);
+    let mut light = |p: &Project, t: f32, zoom: f32| {
+        let f = r.frame(p, t, zoom).unwrap();
+        rgb(&f, f.width() / 2, f.height() / 2)[0] > 128
+    };
+    for zoom in [1.0, 0.3] {
+        assert_eq!((light(&p, 0.5, zoom), light(&p, 1.5, zoom)), (false, true));
+    }
+    apply(&mut p, Command::SetFlags { id, flags: Flags { reverse: Some(true), ..Flags::default() } }).unwrap();
+    assert_eq!((light(&p, 0.5, 1.0), light(&p, 1.5, 1.0)), (true, false));
+    apply(&mut p, Command::SetFlags { id, flags: Flags { reverse: Some(false), ..Flags::default() } }).unwrap();
+
+    for (t, value) in [(0.0, 0.0), (2.0, 1.0)] {
+        apply(&mut p, Command::Keyframe { id, prop: Prop::Volume, t, value, ease: Ease::Linear }).unwrap();
+    }
+    export(&p, &d, &d.join("o.wav"), Options::default(), &mut |_| true).unwrap();
+    let peaks = studio_render::audio::waveform(&d.join("o.wav")).unwrap();
+    assert!(peaks[10] < peaks[50] && peaks[50] < peaks[95], "{peaks:?}");
+
+    apply(&mut p, Command::Freeze { id, t: 1.5, seconds: 1.0 }).unwrap();
+    assert!(light(&p, 1.9, 1.0));
+    let small = Options { scale: 0.5, fps: 5, quality: 0.2, ..Options::default() };
+    export(&p, &d, &d.join("s.mp4"), small, &mut |_| true).unwrap();
+    let info = studio_render::media::probe(&d.join("s.mp4")).unwrap();
+    assert_eq!((info.width, info.height, info.has_audio), (50, 30, true));
+    assert!((info.duration - 2.0).abs() < 0.3);
+    assert_eq!(studio_render::media::thumbnail(&d.join("bw.mp4"), 1.5, 24).unwrap().height(), 24);
+}
+
+#[test]
+fn silences_are_found() {
+    let mut peaks = vec![0.0; 200];
+    peaks[50..80].fill(0.5);
+    peaks[85..100].fill(0.5);
+    peaks[160..180].fill(0.5);
+    let found = studio_render::audio::sounding(&peaks, 0.05, 0.3);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!((found[0][0] - 0.92).abs() < 0.01 && (found[1][1] - 3.66).abs() < 0.01, "{found:?}");
 }

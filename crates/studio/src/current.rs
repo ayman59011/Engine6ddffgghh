@@ -13,7 +13,50 @@ pub fn home() -> PathBuf {
 
 pub fn set(store: &Store) -> Result<(), String> {
     std::fs::create_dir_all(home()).map_err(|e| e.to_string())?;
+    let mut list = recent();
+    list.retain(|p| *p != store.path);
+    list.insert(0, store.path.clone());
+    list.truncate(24);
+    let lines: Vec<_> = list.iter().map(|p| p.to_string_lossy()).collect();
+    // Only a convenience, so a failure here does not stop the project from opening.
+    let _ = std::fs::write(home().join("recent"), lines.join("\n"));
     std::fs::write(home().join("current"), store.path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Projects opened before, newest first.
+pub fn recent() -> Vec<PathBuf> {
+    let list = std::fs::read_to_string(home().join("recent")).unwrap_or_default();
+    list.lines().map(PathBuf::from).filter(|p| p.is_file()).collect()
+}
+
+/// A project file in the home folder whose name is not taken yet.
+pub fn unused(name: &str) -> PathBuf {
+    let file = |n: u32| home().join(if n == 1 { format!("{name}.json") } else { format!("{name} {n}.json") });
+    (1..).map(file).find(|p| !p.exists()).unwrap_or_else(|| file(1))
+}
+
+/// Choices that belong to the user, not to a project.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub english: bool,
+    /// The user has read what the assistant sends.
+    pub assistant_agreed: bool,
+    /// The assistant works with an API key even if Claude Code is there.
+    pub prefer_key: bool,
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        std::fs::read(home().join("settings.json"))
+            .ok()
+            .and_then(|d| serde_json::from_slice(&d).ok())
+            .unwrap_or_default()
+    }
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all(home());
+        let _ = std::fs::write(home().join("settings.json"), serde_json::to_vec_pretty(self).unwrap_or_default());
+    }
 }
 
 /// The open project, or a new one in the home folder.

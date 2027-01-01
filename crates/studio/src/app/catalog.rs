@@ -1,0 +1,340 @@
+//! Everything the library offers, with names in both languages.
+use super::lang::t;
+use studio_core::*;
+
+pub fn effects() -> Vec<(Effect, &'static str)> {
+    vec![
+        (Effect::Brightness { amount: 0.15 }, t("إضاءة", "Brightness")),
+        (Effect::Contrast { amount: 0.25 }, t("تباين", "Contrast")),
+        (Effect::Saturation { amount: 0.4 }, t("تشبّع", "Saturation")),
+        (Effect::Levels { shadows: 0.2, midtones: 0.1, highlights: 0.0 }, t("مستويات", "Levels")),
+        (Effect::Temperature { amount: 0.5 }, t("حرارة اللون", "Temperature")),
+        (Effect::Hue { degrees: 90.0 }, t("تدوير الألوان", "Hue")),
+        (Effect::Tint { color: "#ff4d6d".into(), amount: 0.5 }, t("صبغة", "Tint")),
+        (Effect::Sepia { amount: 1.0 }, t("بنّي قديم", "Sepia")),
+        (Effect::Invert, t("عكس الألوان", "Invert")),
+        (Effect::Sharpen { amount: 0.5 }, t("حدّة", "Sharpen")),
+        (Effect::Blur { radius: 12.0 }, t("ضبابية", "Blur")),
+        (Effect::Glow { radius: 30.0, amount: 1.0 }, t("توهّج", "Glow")),
+        (Effect::Vignette { amount: 0.7 }, t("تعتيم الأطراف", "Vignette")),
+        (Effect::Grain { amount: 0.5 }, t("حبيبات فيلم", "Film grain")),
+        (Effect::RgbSplit { amount: 8.0 }, t("انفصال الألوان", "RGB split")),
+        (Effect::Pixelate { size: 16.0 }, t("بكسلات", "Pixelate")),
+        (Effect::ChromaKey { color: "#00ff00".into(), tolerance: 0.35 }, t("إزالة الخلفية الخضراء", "Green screen")),
+    ]
+}
+
+pub fn effect_name(e: &Effect) -> &'static str {
+    let same = |o: &Effect| std::mem::discriminant(o) == std::mem::discriminant(e);
+    effects().into_iter().find(|(o, _)| same(o)).map_or("", |(_, name)| name)
+}
+
+/// A number of an effect: name, value, smallest, largest, usual.
+type Knob<'a> = (&'static str, &'a mut f32, f32, f32, f32);
+
+pub fn knobs(e: &mut Effect) -> Vec<Knob<'_>> {
+    let amount = t("المقدار", "Amount");
+    match e {
+        Effect::Brightness { amount: a }
+        | Effect::Contrast { amount: a }
+        | Effect::Saturation { amount: a }
+        | Effect::Temperature { amount: a } => vec![(amount, a, -1.0, 1.0, 0.0)],
+        Effect::Sepia { amount: a }
+        | Effect::Vignette { amount: a }
+        | Effect::Sharpen { amount: a }
+        | Effect::Grain { amount: a }
+        | Effect::Tint { amount: a, .. } => vec![(amount, a, 0.0, 1.0, 0.5)],
+        Effect::Invert => vec![],
+        Effect::Blur { radius } => vec![(t("القوة", "Radius"), radius, 0.0, 200.0, 12.0)],
+        Effect::ChromaKey { tolerance, .. } => vec![(t("التسامح", "Tolerance"), tolerance, 0.0, 1.0, 0.35)],
+        Effect::Hue { degrees } => vec![(t("الزاوية", "Angle"), degrees, -180.0, 180.0, 0.0)],
+        Effect::Pixelate { size } => vec![(t("حجم المربع", "Block size"), size, 1.0, 100.0, 16.0)],
+        Effect::Glow { radius, amount: a } => {
+            vec![(amount, a, 0.0, 2.0, 1.0), (t("الانتشار", "Spread"), radius, 0.0, 200.0, 30.0)]
+        }
+        Effect::RgbSplit { amount: a } => vec![(t("المسافة", "Distance"), a, -60.0, 60.0, 8.0)],
+        Effect::Levels { shadows, midtones, highlights } => vec![
+            (t("الظلال", "Shadows"), shadows, -1.0, 1.0, 0.0),
+            (t("الوسط", "Midtones"), midtones, -1.0, 1.0, 0.0),
+            (t("الإضاءات", "Highlights"), highlights, -1.0, 1.0, 0.0),
+        ],
+    }
+}
+
+/// Ready mixes of effects.
+pub fn looks() -> Vec<(Vec<Effect>, &'static str)> {
+    use Effect::*;
+    vec![
+        (
+            vec![Contrast { amount: 0.2 }, Temperature { amount: -0.25 }, Vignette { amount: 0.5 }],
+            t("سينمائي", "Cinema"),
+        ),
+        (vec![Saturation { amount: 0.5 }, Contrast { amount: 0.15 }], t("حيوي", "Vivid")),
+        (vec![Temperature { amount: 0.5 }, Brightness { amount: 0.05 }], t("غروب دافئ", "Warm sunset")),
+        (
+            vec![Sepia { amount: 0.6 }, Contrast { amount: -0.1 }, Grain { amount: 0.4 }, Vignette { amount: 0.5 }],
+            t("كلاسيكي", "Vintage"),
+        ),
+        (vec![Saturation { amount: -1.0 }, Contrast { amount: 0.3 }], t("أبيض وأسود", "Black and white")),
+        (vec![Glow { radius: 40.0, amount: 0.9 }, Saturation { amount: 0.2 }], t("حالم", "Dreamy")),
+        (vec![RgbSplit { amount: 10.0 }, Grain { amount: 0.5 }, Contrast { amount: 0.2 }], t("تشويش رقمي", "Glitch")),
+        (
+            vec![Levels { shadows: 0.5, midtones: 0.0, highlights: -0.3 }, Saturation { amount: -0.25 }],
+            t("باهت ناعم", "Faded"),
+        ),
+    ]
+}
+
+pub fn transition(k: TransitionKind) -> &'static str {
+    match k {
+        TransitionKind::Fade => t("تلاشٍ", "Fade"),
+        TransitionKind::SlideLeft => t("انزلاق لليسار", "Slide left"),
+        TransitionKind::SlideRight => t("انزلاق لليمين", "Slide right"),
+        TransitionKind::SlideUp => t("انزلاق للأعلى", "Slide up"),
+        TransitionKind::SlideDown => t("انزلاق للأسفل", "Slide down"),
+        TransitionKind::Zoom => t("تكبير", "Zoom"),
+        TransitionKind::Wipe => t("مسح", "Wipe"),
+        TransitionKind::Circle => t("دائرة", "Circle"),
+        TransitionKind::Bounce => t("ارتداد", "Bounce"),
+        TransitionKind::Spin => t("دوران", "Spin"),
+        TransitionKind::Blur => t("ضبابية", "Blur"),
+    }
+}
+
+pub fn motion(k: MotionKind) -> &'static str {
+    match k {
+        MotionKind::Shake => t("اهتزاز", "Shake"),
+        MotionKind::Pulse => t("نبض", "Pulse"),
+        MotionKind::Float => t("طفو", "Float"),
+        MotionKind::Swing => t("تأرجح", "Swing"),
+        MotionKind::Spin => t("دوران مستمر", "Spin"),
+    }
+}
+
+pub fn shape(k: ShapeKind) -> &'static str {
+    match k {
+        ShapeKind::Triangle => t("مثلث", "Triangle"),
+        ShapeKind::Diamond => t("معيّن", "Diamond"),
+        ShapeKind::Hexagon => t("سداسي", "Hexagon"),
+        ShapeKind::Star => t("نجمة", "Star"),
+        ShapeKind::Heart => t("قلب", "Heart"),
+        ShapeKind::Arrow => t("سهم", "Arrow"),
+        ShapeKind::Bubble => t("فقاعة كلام", "Bubble"),
+        ShapeKind::Line => t("خط", "Line"),
+    }
+}
+
+/// Shapes sized for a canvas whose shorter side is `side`.
+pub fn shapes(side: f32, color: &str) -> Vec<(Content, &'static str)> {
+    let s = side * 0.35;
+    let c = || color.to_string();
+    let mut all = vec![
+        (Content::Rect { width: s * 1.4, height: s, color: c(), radius: 0.0 }, t("مستطيل", "Rectangle")),
+        (Content::Rect { width: s * 1.4, height: s, color: c(), radius: s * 0.2 }, t("مستطيل مستدير", "Rounded")),
+        (Content::Ellipse { width: s, height: s, color: c() }, t("دائرة", "Circle")),
+    ];
+    for kind in ShapeKind::ALL {
+        let (width, height) = match kind {
+            ShapeKind::Arrow => (s * 1.5, s * 0.8),
+            ShapeKind::Bubble => (s * 1.4, s),
+            ShapeKind::Line => (s * 2.0, (s * 0.05).max(2.0)),
+            _ => (s, s),
+        };
+        all.push((Content::Shape { kind, width, height, color: c() }, shape(kind)));
+    }
+    all
+}
+
+pub fn ease(e: Ease) -> &'static str {
+    match e {
+        Ease::Linear => t("ثابتة", "Linear"),
+        Ease::EaseIn => t("تبدأ ببطء", "Ease in"),
+        Ease::EaseOut => t("تنتهي ببطء", "Ease out"),
+        Ease::EaseInOut => t("ناعمة", "Smooth"),
+        Ease::Back => t("تتجاوز وترجع", "Overshoot"),
+        Ease::Hold => t("قفزة", "Hold"),
+    }
+}
+
+pub const EASES: [Ease; 6] = [Ease::EaseInOut, Ease::EaseOut, Ease::EaseIn, Ease::Linear, Ease::Back, Ease::Hold];
+
+pub fn blend(b: Blend) -> &'static str {
+    match b {
+        Blend::Normal => t("عادي", "Normal"),
+        Blend::Multiply => t("تعتيم (ضرب)", "Multiply"),
+        Blend::Screen => t("تفتيح (شاشة)", "Screen"),
+        Blend::Overlay => t("تراكب", "Overlay"),
+        Blend::Add => t("جمع الضوء", "Add"),
+    }
+}
+
+pub const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Overlay, Blend::Add];
+
+/// A design's name, what it is for, and the words it starts with.
+pub fn template(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "intro" => (t("مقدمة", "Intro"), t("اسم قناتك", "Your channel")),
+        "lower_third" => (t("شريط اسم", "Lower third"), t("الاسم هنا", "Name here")),
+        "post" => (t("منشور", "Post"), t("عنوان المنشور", "Post title")),
+        "quote" => (t("اقتباس", "Quote"), t("اكتب الاقتباس هنا", "Write a quote")),
+        "countdown" => (t("عد تنازلي", "Countdown"), t("نبدأ الآن", "Here we go")),
+        "end_screen" => (t("خاتمة", "End screen"), t("شكرًا للمشاهدة", "Thanks for watching")),
+        _ => ("", ""),
+    }
+}
+
+/// Canvas sizes by where the video will be shown.
+pub fn sizes() -> [(u32, u32, &'static str, &'static str); 5] {
+    [
+        (1920, 1080, t("يوتيوب", "YouTube"), t("أفقي 16:9", "Wide 16:9")),
+        (1080, 1920, t("تيك توك وريلز", "TikTok, Reels"), t("عمودي 9:16", "Tall 9:16")),
+        (1080, 1080, t("منشور مربع", "Square post"), t("مربع 1:1", "Square 1:1")),
+        (1080, 1350, t("منشور إنستغرام", "Instagram post"), t("عمودي 4:5", "Tall 4:5")),
+        (1280, 720, t("خفيف", "Light"), t("للأجهزة الضعيفة", "For slower PCs")),
+    ]
+}
+
+/// A ready look for text.
+#[derive(Clone)]
+pub struct TextLook {
+    pub name: &'static str,
+    /// Relative to the canvas's shorter side.
+    pub size: f32,
+    pub font: &'static str,
+    pub color: &'static str,
+    pub text: TextStyle,
+    pub style: Style,
+    pub gradient: Option<Gradient>,
+    pub motion: Option<Motion>,
+    pub enter: Option<Transition>,
+}
+
+pub fn text_looks() -> Vec<TextLook> {
+    let plain = TextLook {
+        name: t("نص عادي", "Plain"),
+        size: 0.09,
+        font: "Cairo",
+        color: "#ffffff",
+        text: TextStyle::default(),
+        style: Style::default(),
+        gradient: None,
+        motion: None,
+        enter: None,
+    };
+    let bold = || TextStyle { bold: true, ..TextStyle::default() };
+    let gradient = |from: &str, to: &str| Some(Gradient { from: from.into(), to: to.into(), angle: 90.0 });
+    let outline = |w: f32, c: &str| Style { outline: w, outline_color: c.into(), ..Style::default() };
+    let enter = |kind, seconds| Some(Transition { kind, seconds });
+    vec![
+        TextLook { name: t("عنوان كبير", "Big title"), size: 0.15, text: bold(), ..plain.clone() },
+        plain.clone(),
+        TextLook {
+            name: t("محدد", "Outlined"),
+            size: 0.12,
+            font: "Lalezar",
+            style: outline(6.0, "#000000"),
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("ذهبي", "Gold"),
+            size: 0.13,
+            font: "Amiri",
+            text: bold(),
+            gradient: gradient("#ffe9a8", "#c98a1b"),
+            style: Style { shadow_y: 4.0, shadow_blur: 8.0, ..Style::default() },
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("ملصق", "Label"),
+            text: TextStyle { background: "#ff6a4d".into(), line_height: 1.5, ..bold() },
+            color: "#1b0f0c",
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("نيون", "Neon"),
+            size: 0.12,
+            font: "Tajawal",
+            color: "#eafcff",
+            style: Style { shadow_blur: 22.0, shadow_color: "#19c8ff".into(), ..outline(1.5, "#19c8ff") },
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("كتابة حرفًا حرفًا", "Typewriter"),
+            text: TextStyle { reveal: Reveal::Letters, reveal_seconds: 1.5, ..TextStyle::default() },
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("كلمة كلمة", "Word by word"),
+            size: 0.11,
+            text: TextStyle { reveal: Reveal::Words, reveal_seconds: 1.2, ..bold() },
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("ارتداد", "Bounce"),
+            size: 0.13,
+            font: "Lalezar",
+            color: "#ffd25a",
+            style: outline(5.0, "#3a1d00"),
+            enter: enter(TransitionKind::Bounce, 0.7),
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("نابض", "Pulsing"),
+            size: 0.12,
+            font: "Reem Kufi",
+            gradient: gradient("#ff8f6b", "#ff3d77"),
+            motion: Some(Motion { kind: MotionKind::Pulse, amount: 0.5, speed: 1.2 }),
+            ..plain.clone()
+        },
+        TextLook {
+            name: t("ترجمة", "Subtitle"),
+            size: 0.065,
+            text: TextStyle { background: "#000000aa".into(), line_height: 1.4, ..bold() },
+            ..plain
+        },
+    ]
+}
+
+/// The commands that add a text with a ready look; `id` is the id the layer will get.
+pub fn add_text(p: &Project, look: &TextLook, words: &str, start: f32, end: f32) -> Vec<Command> {
+    let id = p.next_id;
+    let size = (p.width.min(p.height) as f32 * look.size).round();
+    let content = Content::Text { text: words.into(), size, color: look.color.into(), font: look.font.into() };
+    let y = (look.size < 0.07).then_some(p.height as f32 * 0.86);
+    let layer = LayerSpec { content, start: Some(start), end: Some(end), y, ..LayerSpec::default() };
+    let mut out = vec![
+        Command::AddLayer { layer },
+        Command::SetTextStyle { id, text_style: look.text.clone() },
+        // The looks are drawn for a canvas 720 pixels high.
+        Command::SetStyle { id, style: look.style.scaled(p.width.min(p.height) as f32 / 720.0) },
+    ];
+    if look.gradient.is_some() {
+        out.push(Command::SetGradient { id, gradient: look.gradient.clone() });
+    }
+    if look.motion.is_some() {
+        out.push(Command::SetMotion { id, motion: look.motion });
+    }
+    if look.enter.is_some() {
+        out.push(Command::SetTransitions { id, enter: look.enter, exit: None });
+    }
+    out
+}
+
+/// A small landscape to show effects and transitions on.
+pub fn sample() -> Project {
+    let mut p = Project { width: 192, height: 112, duration: 2.0, background: "#15161c".into(), ..Project::default() };
+    let mut add = |content, x: f32, y: f32| {
+        let layer = LayerSpec { content, x: Some(x), y: Some(y), ..LayerSpec::default() };
+        apply(&mut p, Command::AddLayer { layer }).ok().flatten().unwrap_or(0)
+    };
+    let rect = |w, h, c: &str| Content::Rect { width: w, height: h, color: c.into(), radius: 0.0 };
+    let hill = |w, h, c: &str| Content::Ellipse { width: w, height: h, color: c.into() };
+    let sky = add(rect(192.0, 112.0, "#ffffff"), 96.0, 56.0);
+    add(hill(34.0, 34.0, "#fff1c4"), 132.0, 44.0);
+    add(hill(190.0, 90.0, "#3b5d8f"), 40.0, 106.0);
+    add(hill(200.0, 80.0, "#274066"), 150.0, 112.0);
+    add(hill(260.0, 50.0, "#1c6b57"), 90.0, 122.0);
+    let gradient = Some(Gradient { from: "#4a7fd6".into(), to: "#ffb27d".into(), angle: 90.0 });
+    let _ = apply(&mut p, Command::SetGradient { id: sky, gradient });
+    p
+}

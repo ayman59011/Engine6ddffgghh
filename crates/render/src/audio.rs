@@ -2,7 +2,7 @@
 use crate::{media, resolve};
 use std::path::Path;
 use std::process::Command;
-use studio_core::{Content, Project};
+use studio_core::{Content, Ease, Layer, Project, Track};
 
 /// Adds an input for every layer heard after `from` seconds, numbered from `first`.
 /// Returns the filter graph that mixes them into `[mix]`, or None if there is no sound.
@@ -20,22 +20,24 @@ pub fn add_inputs(
         let (Content::Audio { path, volume, .. } | Content::Video { path, volume, .. }) = &l.content else {
             continue;
         };
-        if !l.visible || *volume <= 0.0 || end - begin < 0.01 {
+        if !l.visible || l.muted || l.freeze.is_some() || *volume <= 0.0 || end - begin < 0.01 {
             continue;
         }
         let file = resolve(base, path);
         if !media::probe(&file)?.has_audio {
             continue;
         }
+        let first_second = l.source_time(if l.reverse { end } else { begin }).unwrap_or(0.0);
         command
-            .args(["-protocol_whitelist", "file,pipe", "-ss", &l.source_time(begin).unwrap_or(0.0).to_string()])
+            .args(["-protocol_whitelist", "file,pipe", "-ss", &first_second.to_string()])
             .args(["-t", &((end - begin) * l.speed).to_string(), "-i"])
             .arg(media::input(&file));
         let n = filters.len();
         // atempo changes speed without changing pitch; one step reaches no lower than 0.5.
         let tempo =
             if l.speed < 0.5 { format!("atempo=0.5,atempo={}", l.speed * 2.0) } else { format!("atempo={}", l.speed) };
-        let mut gain = volume.min(4.0).to_string();
+        let turn = if l.reverse { "areverse," } else { "" };
+        let mut gain = format!("{}*{}", volume.min(4.0), level(&l.volume, begin));
         if l.fade_in > 0.0 {
             gain = format!("{gain}*min(1,(t+{})/{})", begin - l.start, l.fade_in);
         }
@@ -44,7 +46,7 @@ pub fn add_inputs(
         }
         let delay = ((begin - from) * 1000.0).round() as u64;
         filters.push(format!(
-            "[{}:a]asetpts=PTS-STARTPTS,{tempo},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
+            "[{}:a]{turn}asetpts=PTS-STARTPTS,{tempo},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
             first + n
         ));
     }
@@ -54,6 +56,69 @@ pub fn add_inputs(
     let inputs: String = (0..filters.len()).map(|n| format!("[a{n}]")).collect();
     // apad fills silence to the end, so the length is set by `-t` on the output.
     Ok(Some(format!("{};{inputs}amix=inputs={}:normalize=0,apad[mix]", filters.join(";"), filters.len())))
+}
+
+/// An animated volume as an ffmpeg expression of `t`, which counts from `begin`.
+fn level(track: &Track, begin: f32) -> String {
+    let (Some(first), Some(last)) = (track.keys.first(), track.keys.last()) else {
+        return track.value.max(0.0).to_string();
+    };
+    let at = |t: f32| t - begin;
+    let value = |t: f32| track.at(t).clamp(0.0, 4.0);
+    let mut parts = vec![format!("lt(t,{})*{}", at(first.t), value(first.t))];
+    for pair in track.keys.windows(2) {
+        let steps = match pair[0].ease {
+            Ease::Linear => 1,
+            Ease::Hold => {
+                parts.push(format!("gte(t,{})*lt(t,{})*{}", at(pair[0].t), at(pair[1].t), value(pair[0].t)));
+                continue;
+            }
+            // A curve as short straight lines.
+            _ => 8,
+        };
+        let length = (pair[1].t - pair[0].t) / steps as f32;
+        for i in 0..steps {
+            let (a, b) = (pair[0].t + length * i as f32, pair[0].t + length * (i + 1) as f32);
+            let (va, vb) = (value(a), value(b));
+            let (a, b) = (at(a), at(b));
+            parts.push(format!("gte(t,{a})*lt(t,{b})*({va}+({vb}-{va})*(t-{a})/{length})"));
+        }
+    }
+    parts.push(format!("gte(t,{})*{}", at(last.t), value(last.t)));
+    format!("({})", parts.join("+"))
+}
+
+/// Parts of a file louder than `level` (0 to 1), in seconds. Pauses up to `pause` seconds are kept.
+pub fn sounding(peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
+    // A little before and after, so that words are not clipped.
+    const MARGIN: f32 = 0.08;
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    for (i, _) in peaks.iter().enumerate().filter(|(_, p)| **p >= level) {
+        let t = i as f32 / PEAKS_PER_SECOND as f32;
+        match out.last_mut() {
+            Some(last) if t - MARGIN - last[1] <= pause => last[1] = t + MARGIN,
+            _ => out.push([(t - MARGIN).max(0.0), t + MARGIN]),
+        }
+    }
+    out
+}
+
+/// The parts of a layer with sound, in project seconds, for cutting out the silences.
+pub fn spoken(layer: &Layer, peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
+    let (Content::Video { offset, .. } | Content::Audio { offset, .. }) = &layer.content else { return Vec::new() };
+    let place = |s: f32| {
+        let since = (s - offset) / layer.speed;
+        if layer.reverse {
+            layer.end - since
+        } else {
+            layer.start + since
+        }
+    };
+    sounding(peaks, level, pause)
+        .into_iter()
+        .map(|[a, b]| [place(a).min(place(b)), place(a).max(place(b))])
+        .filter(|[a, b]| *b > layer.start && *a < layer.end)
+        .collect()
 }
 
 /// An ffmpeg that writes the mix from `from` seconds as 16-bit stereo to its output.

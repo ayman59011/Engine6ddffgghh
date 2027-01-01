@@ -2,6 +2,7 @@
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Instant;
 use studio_core::Project;
 use studio_render::Renderer;
 
@@ -12,10 +13,10 @@ pub struct Job {
     pub zoom: f32,
 }
 
-pub struct Frame {
-    pub image: Result<egui::ColorImage, String>,
-    /// Natural size of each layer on screen, for picking with the pointer.
-    pub sizes: Vec<(u64, (f32, f32))>,
+struct Frame {
+    image: Result<egui::ColorImage, String>,
+    sizes: Vec<(u64, (f32, f32))>,
+    seconds: f32,
 }
 
 pub struct Worker {
@@ -24,7 +25,11 @@ pub struct Worker {
     /// What was last asked for, to skip identical frames.
     asked: Option<(Project, PathBuf, f32, f32)>,
     texture: Option<egui::TextureHandle>,
+    /// Natural size of each layer on screen, for picking with the pointer.
     pub sizes: Vec<(u64, (f32, f32))>,
+    pub error: Option<String>,
+    /// Time that frames take to draw, smoothed.
+    pub seconds: f32,
     busy: bool,
 }
 
@@ -39,37 +44,40 @@ impl Worker {
                     renderer = Some((job.base.clone(), Renderer::new(&job.base)));
                 }
                 let Some((_, r)) = renderer.as_mut() else { continue };
-                let p = &job.project;
-                let image = r.frame(p, job.time, job.zoom).map(|f| {
+                let from = Instant::now();
+                let image = r.frame(&job.project, job.time, job.zoom).map(|f| {
                     let size = [f.width() as usize, f.height() as usize];
                     egui::ColorImage::from_rgba_premultiplied(size, f.data())
                 });
-                let sizes = p
-                    .layers
-                    .iter()
-                    .filter(|l| l.active(job.time))
-                    .filter_map(|l| Some((l.id, r.size_of(l, job.time, p.fps)?)))
-                    .collect();
-                if frame_tx.send(Frame { image, sizes }).is_err() {
+                let frame = Frame { image, sizes: r.sizes.clone(), seconds: from.elapsed().as_secs_f32() };
+                if frame_tx.send(frame).is_err() {
                     break;
                 }
                 ctx.request_repaint();
             }
         });
-        Self { jobs, frames, asked: None, texture: None, sizes: Vec::new(), busy: false }
+        Self { jobs, frames, asked: None, texture: None, sizes: Vec::new(), error: None, seconds: 0.0, busy: false }
+    }
+
+    pub fn size_of(&self, id: u64) -> Option<(f32, f32)> {
+        self.sizes.iter().find(|s| s.0 == id).map(|s| s.1)
     }
 
     /// Takes a finished frame, then asks for a new one if anything changed.
-    pub fn update(&mut self, ctx: &egui::Context, job: Job, message: &mut String) -> Option<&egui::TextureHandle> {
+    pub fn update(&mut self, ctx: &egui::Context, job: Job) -> Option<&egui::TextureHandle> {
         if let Ok(frame) = self.frames.try_recv() {
             self.busy = false;
+            self.seconds = self.seconds * 0.8 + frame.seconds * 0.2;
             self.sizes = frame.sizes;
             match frame.image {
-                Ok(image) => match &mut self.texture {
-                    Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                    None => self.texture = Some(ctx.load_texture("frame", image, egui::TextureOptions::LINEAR)),
-                },
-                Err(e) => *message = e,
+                Ok(image) => {
+                    self.error = None;
+                    match &mut self.texture {
+                        Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+                        None => self.texture = Some(ctx.load_texture("frame", image, egui::TextureOptions::LINEAR)),
+                    }
+                }
+                Err(e) => self.error = Some(e),
             }
         }
         let wanted = (job.project.clone(), job.base.clone(), job.time, job.zoom);

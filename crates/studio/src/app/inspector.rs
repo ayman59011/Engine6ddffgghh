@@ -1,0 +1,687 @@
+//! Everything about the selected layer, or the project when nothing is selected.
+use super::lang::{rtl, t};
+use super::theme::*;
+use super::widgets::*;
+use super::{catalog, icons, update, App};
+use crate::{facts::Facts, files};
+use eframe::egui::{self, Id, Ui};
+use studio_core::*;
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Tab {
+    #[default]
+    Basic,
+    Motion,
+    Effects,
+    Shape,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub tab: Tab,
+    /// The text field of the selected layer should take the keyboard.
+    pub write: bool,
+}
+
+pub fn text_field(id: u64) -> Id {
+    Id::unique(("layer text", id))
+}
+
+impl App {
+    pub(super) fn inspector(&mut self, ui: &mut Ui) {
+        egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
+            let Some(layer) = self.current().cloned() else {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.project_page(ui));
+                return;
+            };
+            self.layer_head(ui, &layer);
+            let sound = matches!(layer.content, Content::Audio { .. });
+            if !sound {
+                let tabs = [
+                    (Tab::Basic, t("الأساسي", "Basic")),
+                    (Tab::Motion, t("الحركة", "Motion")),
+                    (Tab::Effects, t("المؤثرات", "Effects")),
+                    (Tab::Shape, t("القص", "Crop")),
+                ];
+                segmented(ui, &mut self.inspector.tab, &tabs);
+            }
+            let tab = if sound { Tab::Basic } else { self.inspector.tab };
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(ui, |ui| {
+                ui.add_enabled_ui(!layer.locked, |ui| match tab {
+                    Tab::Basic => self.basic(ui, &layer),
+                    Tab::Motion => self.motion(ui, &layer),
+                    Tab::Effects => self.effects(ui, &layer),
+                    Tab::Shape => self.shape(ui, &layer),
+                });
+                ui.add_space(16.0);
+            });
+        });
+    }
+
+    fn layer_head(&mut self, ui: &mut Ui, l: &Layer) {
+        if self.selected.len() > 1 {
+            let n = self.selected.len();
+            let text = if rtl() {
+                format!("{n} مقاطع محددة، وهذه خصائص آخرها")
+            } else {
+                format!("{n} selected, showing the last")
+            };
+            hint(ui, &text);
+        }
+        row(ui, 36.0, |ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+            let (icon, shade) = look_of(&l.content);
+            ui.painter().rect_filled(rect, 6, shade);
+            paint_icon(ui.painter(), rect.center(), icon, 16.0, TEXT);
+            let mut name = l.name.clone();
+            let space = ui.available_width() - 64.0;
+            ui.allocate_ui(egui::vec2(space, 34.0), |ui| {
+                let options = super::edit::Options { size: 13.0, ..Default::default() };
+                if self.fields.show(ui, Id::unique(("layer name", l.id)), &mut name, options).changed {
+                    let mut c = update(l.id);
+                    if let Command::UpdateLayer { name: n, .. } = &mut c {
+                        *n = Some(name);
+                    }
+                    self.change(c);
+                }
+            });
+            let lock =
+                Tip(t("قفل", "Lock"), t("يمنع تحريك المقطع أو تغييره بالخطأ", "Keeps the clip from being changed"), "");
+            if icon_button(ui, if l.locked { icons::LOCK } else { icons::UNLOCK }, l.locked, lock).clicked() {
+                self.flag(l.id, Flags { locked: Some(!l.locked), ..Flags::default() });
+            }
+        });
+        if l.locked {
+            hint(ui, t("هذا المقطع مقفل. اضغط القفل لتعديله", "This clip is locked. Click the lock to edit it"));
+        }
+    }
+
+    pub(super) fn flag(&mut self, id: u64, flags: Flags) {
+        self.change(Command::SetFlags { id, flags });
+    }
+
+    fn project_page(&mut self, ui: &mut Ui) {
+        title(ui, t("المشروع", "Project"));
+        hint(ui, t("حدد مقطعًا لترى خصائصه هنا", "Select a clip to see its settings here"));
+        ui.add_space(6.0);
+        label(ui, t("المقاس", "Size"), 13.0, WEAK);
+        let sizes = catalog::sizes();
+        let now = (self.project.width, self.project.height);
+        let mut pick = None;
+        grid(ui, sizes.len(), 130.0, 44.0, |ui, i, rect, response| {
+            let (w, h, name, _) = sizes[i];
+            let on = (w, h) == now;
+            let fill = if on {
+                ACCENT_SOFT
+            } else if response.hovered() {
+                HOVER
+            } else {
+                RAISED
+            };
+            ui.painter().rect_filled(rect, RADIUS, fill);
+            let (top, below) = rect.shrink(4.0).split_top_bottom_at_fraction(0.55);
+            write(ui.painter(), top, name, 13.0, if on { ACCENT } else { TEXT }, Side::Center);
+            write(ui.painter(), below, &format!("{w}×{h}"), 11.0, WEAK, Side::Center);
+            let about =
+                Tip(name, t("يغيّر المقاس ويضبط كل الطبقات عليه", "Changes the size and refits every layer"), "");
+            if tip(response, about).clicked() && !on {
+                pick = Some((w, h));
+            }
+        });
+        if let Some((width, height)) = pick {
+            self.change(Command::Resize { width, height });
+        }
+        let p = self.project.clone();
+        let mut canvas = (p.duration, p.fps, p.background.clone());
+        let mut changed = false;
+        changed |= number(ui, t("الطول", "Length"), &mut canvas.0, 1.0..=MAX_SECONDS, p.duration, "s");
+        let rates: Vec<(u32, String)> = [24, 25, 30, 50, 60].map(|f| (f, f.to_string())).to_vec();
+        changed |= choose(ui, t("إطار بالثانية", "Frames/s"), &mut canvas.1, &rates);
+        changed |= color(ui, t("لون الخلفية", "Background"), &mut canvas.2);
+        if changed {
+            self.change(Command::SetCanvas {
+                name: None,
+                width: None,
+                height: None,
+                fps: Some(canvas.1),
+                duration: Some(canvas.0),
+                background: Some(canvas.2),
+            });
+        }
+        let end = p.content_end();
+        if end > 0.0 && (end - p.duration).abs() > 0.05 {
+            let about = Tip(
+                t("مطابقة الطول", "Match length"),
+                t("يجعل طول الفيديو ينتهي مع آخر مقطع", "Ends the video with its last clip"),
+                "",
+            );
+            let width = ui.available_width();
+            let text = t("أنهِ الفيديو عند آخر مقطع", "End at the last clip");
+            if button(ui, Some(icons::WIDTH), text, false, width, about).clicked() {
+                self.change(files::duration(end));
+            }
+        }
+    }
+
+    fn basic(&mut self, ui: &mut Ui, l: &Layer) {
+        self.content(ui, l);
+        if l.is_media() {
+            self.media_part(ui, l);
+        }
+        if matches!(l.content, Content::Audio { .. }) {
+            self.fades(ui, l);
+            return;
+        }
+        section(ui, t("المكان والحجم", "Place and size"), true, |ui| {
+            let (w, h) = (self.project.width as f32, self.project.height as f32);
+            self.track(ui, l, Prop::X, t("أفقي", "Across"), (-w, w * 2.0, w / 2.0), 1.0, "");
+            self.track(ui, l, Prop::Y, t("عمودي", "Down"), (-h, h * 2.0, h / 2.0), 1.0, "");
+            self.track(ui, l, Prop::Scale, t("الحجم", "Size"), (0.0, 400.0, 100.0), 100.0, "%");
+            self.track(ui, l, Prop::Rotation, t("الدوران", "Turn"), (-180.0, 180.0, 0.0), 1.0, "°");
+            self.track(ui, l, Prop::Opacity, t("الشفافية", "Opacity"), (0.0, 100.0, 100.0), 100.0, "%");
+            row(ui, 32.0, |ui| {
+                let size =
+                    self.worker.size_of(l.id).map(|(w, h)| Facts { width: w as u32, height: h as u32, seconds: 0.0 });
+                let fit = Tip(t("احتواء", "Fit"), t("يظهر كاملًا داخل الإطار", "Shows all of it inside the frame"), "");
+                if icon_button(ui, icons::FRAME, false, fit).clicked() {
+                    if let Some(f) = size {
+                        self.centre(l.id, files::fit(&self.project, f));
+                    }
+                }
+                let fill = Tip(
+                    t("ملء", "Fill"),
+                    t("يغطي الإطار كله وقد تُقص أطرافه", "Covers the frame, cutting the edges"),
+                    "",
+                );
+                if icon_button(ui, icons::COVER, false, fill).clicked() {
+                    if let Some(f) = size {
+                        let (a, b) = (w / f.width.max(1) as f32, h / f.height.max(1) as f32);
+                        self.centre(l.id, a.max(b));
+                    }
+                }
+                let flip = Tip(t("قلب أفقي", "Flip sideways"), t("مثل المرآة", "Like a mirror"), "");
+                if icon_button(ui, icons::FLIP_H, l.flip_x, flip).clicked() {
+                    self.flag(l.id, Flags { flip_x: Some(!l.flip_x), ..Flags::default() });
+                }
+                let flip = Tip(t("قلب عمودي", "Flip over"), t("الأعلى يصبح أسفل", "Turns it upside down"), "");
+                if icon_button(ui, icons::FLIP_V, l.flip_y, flip).clicked() {
+                    self.flag(l.id, Flags { flip_y: Some(!l.flip_y), ..Flags::default() });
+                }
+                separator(ui);
+                let up =
+                    Tip(t("للأمام", "Forward"), t("يضع صفه فوق الصف الذي يليه", "Puts its row above the next one"), "");
+                if icon_button(ui, icons::UP, false, up).clicked() {
+                    self.change(Command::MoveRow { id: l.id, by: 1 });
+                }
+                let down =
+                    Tip(t("للخلف", "Back"), t("يضع صفه تحت الصف الذي قبله", "Puts its row below the one under it"), "");
+                if icon_button(ui, icons::DOWN, false, down).clicked() {
+                    self.change(Command::MoveRow { id: l.id, by: -1 });
+                }
+            });
+            let mut mode = l.blend;
+            let modes = catalog::BLENDS.map(|b| (b, catalog::blend(b).to_string()));
+            if choose(ui, t("المزج", "Blending"), &mut mode, &modes) {
+                let mut c = update(l.id);
+                if let Command::UpdateLayer { blend, .. } = &mut c {
+                    *blend = Some(mode);
+                }
+                self.change(c);
+            }
+        });
+        let drawn = !matches!(l.content, Content::Video { .. } | Content::Image { .. } | Content::Drawing { .. });
+        if drawn {
+            self.gradient(ui, l);
+        }
+        self.outline(ui, l);
+        self.fades(ui, l);
+    }
+
+    fn centre(&mut self, id: u64, scale: f32) {
+        let (x, y) = (self.project.width as f32 / 2.0, self.project.height as f32 / 2.0);
+        let set = |prop, value| Command::Set { id, prop, value };
+        self.change_all(vec![set(Prop::X, x), set(Prop::Y, y), set(Prop::Scale, scale)]);
+    }
+
+    /// A number that can move in time. The diamond adds or removes a keyframe at the playhead.
+    fn track(
+        &mut self,
+        ui: &mut Ui,
+        l: &Layer,
+        prop: Prop,
+        name: &str,
+        limits: (f32, f32, f32),
+        unit: f32,
+        sign: &str,
+    ) {
+        let track = l.track(prop);
+        let now = self.time;
+        let here = track.keys.iter().find(|k| (k.t - now).abs() < 0.5 / self.project.fps as f32).copied();
+        let mut value = track.at(now) * unit;
+        let (lo, hi, usual) = limits;
+        row(ui, 26.0, |ui| {
+            let about = Tip(
+                t("مفتاح حركة", "Keyframe"),
+                t(
+                    "ثبّت القيمة هنا، ثم انتقل إلى وقت آخر وغيّرها لتتحرك بينهما",
+                    "Fixes the value here. Move in time and change it to animate between the two",
+                ),
+                "K",
+            );
+            let icon = icon_sized(ui, icons::KEY, 20.0, here.is_some(), about);
+            if icon.clicked() {
+                self.change(match here {
+                    Some(k) => Command::RemoveKeyframe { id: l.id, prop, t: k.t },
+                    None => Command::Keyframe { id: l.id, prop, t: now, value: value / unit, ease: Ease::default() },
+                });
+            } else if track.keys.len() > 1 && here.is_none() {
+                // Hollow next to a filled one: the value is between keyframes.
+                ui.painter().circle_filled(icon.rect.center(), 2.0, KEY);
+            }
+            if number(ui, name, &mut value, lo..=hi, usual, sign) {
+                let value = value / unit;
+                self.change(if track.keys.is_empty() {
+                    Command::Set { id: l.id, prop, value }
+                } else {
+                    let t = here.map_or(now, |k| k.t);
+                    Command::Keyframe { id: l.id, prop, t, value, ease: here.map_or(Ease::default(), |k| k.ease) }
+                });
+            }
+        });
+    }
+
+    fn content(&mut self, ui: &mut Ui, l: &Layer) {
+        let mut content = l.content.clone();
+        let side = self.project.width.max(self.project.height) as f32;
+        let mut changed = false;
+        match &mut content {
+            Content::Text { text, size, color: shade, font } => {
+                let options =
+                    super::edit::Options {
+                        rows: 2, hint: t("اكتب النص هنا", "Write here"), size: 15.0, send: false
+                    };
+                let id = text_field(l.id);
+                if std::mem::take(&mut self.inspector.write) {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                changed |= self.fields.show(ui, id, text, options).changed;
+                let fonts = FONTS.map(|f| (f.to_string(), f.to_string()));
+                if font.is_empty() {
+                    *font = "Cairo".into();
+                }
+                changed |= choose(ui, t("الخط", "Font"), font, &fonts);
+                changed |= number(ui, t("حجم الخط", "Font size"), size, 8.0..=side * 0.5, side * 0.06, "");
+                changed |= color(ui, t("اللون", "Colour"), shade);
+            }
+            Content::Rect { width, height, color: shade, radius } => {
+                changed |= number(ui, t("العرض", "Width"), width, 2.0..=side * 1.5, side * 0.3, "");
+                changed |= number(ui, t("الارتفاع", "Height"), height, 2.0..=side * 1.5, side * 0.2, "");
+                changed |= number(ui, t("استدارة الزوايا", "Corners"), radius, 0.0..=side * 0.3, 0.0, "");
+                changed |= color(ui, t("اللون", "Colour"), shade);
+            }
+            Content::Ellipse { width, height, color: shade } | Content::Shape { width, height, color: shade, .. } => {
+                changed |= number(ui, t("العرض", "Width"), width, 2.0..=side * 1.5, side * 0.2, "");
+                changed |= number(ui, t("الارتفاع", "Height"), height, 2.0..=side * 1.5, side * 0.2, "");
+                changed |= color(ui, t("اللون", "Colour"), shade);
+            }
+            _ => {}
+        }
+        if changed {
+            let mut c = update(l.id);
+            if let Command::UpdateLayer { content: slot, .. } = &mut c {
+                *slot = Some(content);
+            }
+            self.change(c);
+        }
+        if matches!(l.content, Content::Text { .. }) {
+            self.text_style(ui, l);
+        }
+    }
+
+    fn text_style(&mut self, ui: &mut Ui, l: &Layer) {
+        let mut s = l.text_style.clone();
+        let mut changed = false;
+        row(ui, 32.0, |ui| {
+            let bold = Tip(t("عريض", "Bold"), t("يجعل الحروف أثخن", "Makes the letters thicker"), "");
+            if icon_button(ui, icons::BOLD, s.bold, bold).clicked() {
+                s.bold = !s.bold;
+                changed = true;
+            }
+            separator(ui);
+            let sides = [
+                (Align::Right, icons::ALIGN_R, Tip(t("محاذاة لليمين", "Align right"), "", "")),
+                (Align::Center, icons::ALIGN_C, Tip(t("توسيط", "Centre"), "", "")),
+                (Align::Left, icons::ALIGN_L, Tip(t("محاذاة لليسار", "Align left"), "", "")),
+            ];
+            for (align, icon, about) in sides {
+                if icon_button(ui, icon, s.align == align, about).clicked() {
+                    s.align = align;
+                    changed = true;
+                }
+            }
+        });
+        changed |= number(ui, t("تباعد الأسطر", "Line spacing"), &mut s.line_height, 0.8..=3.0, 1.7, "");
+        let mut board = !s.background.is_empty();
+        if switch(ui, t("خلفية خلف النص", "Box behind the text"), &mut board) {
+            s.background = if board { "#000000aa".into() } else { String::new() };
+            changed = true;
+        }
+        if board {
+            changed |= color(ui, t("لون الخلفية", "Box colour"), &mut s.background);
+        }
+        let reveals = [
+            (Reveal::None, t("دفعة واحدة", "All at once")),
+            (Reveal::Letters, t("حرفًا حرفًا", "By letter")),
+            (Reveal::Words, t("كلمة كلمة", "By word")),
+        ];
+        label(ui, t("ظهور النص", "How it appears"), 13.0, WEAK);
+        changed |= segmented(ui, &mut s.reveal, &reveals);
+        if s.reveal != Reveal::None {
+            changed |= number(ui, t("مدة الظهور", "Takes"), &mut s.reveal_seconds, 0.1..=10.0, 1.5, "s");
+        }
+        if changed {
+            self.change(Command::SetTextStyle { id: l.id, text_style: s });
+        }
+    }
+
+    fn media_part(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("الصوت والسرعة", "Sound and speed"), true, |ui| {
+            let mut content = l.content.clone();
+            if let Content::Video { volume, .. } | Content::Audio { volume, .. } = &mut content {
+                let mut percent = *volume * 100.0;
+                if number(ui, t("الصوت", "Volume"), &mut percent, 0.0..=200.0, 100.0, "%") {
+                    *volume = percent / 100.0;
+                    let mut c = update(l.id);
+                    if let Command::UpdateLayer { content: slot, .. } = &mut c {
+                        *slot = Some(content);
+                    }
+                    self.change(c);
+                }
+            }
+            self.track(ui, l, Prop::Volume, t("تدرّج الصوت", "Volume over time"), (0.0, 200.0, 100.0), 100.0, "%");
+            let mut speed = l.speed;
+            if number(ui, t("السرعة", "Speed"), &mut speed, 0.25..=4.0, 1.0, "x") {
+                self.change(Command::SetClip {
+                    id: l.id,
+                    speed: Some(speed),
+                    crop: None,
+                    fade_in: None,
+                    fade_out: None,
+                });
+            }
+            let mut muted = l.muted;
+            if switch(ui, t("كتم الصوت", "Mute"), &mut muted) {
+                self.flag(l.id, Flags { muted: Some(muted), ..Flags::default() });
+            }
+            let mut reverse = l.reverse;
+            if switch(ui, t("تشغيل بالعكس", "Play backwards"), &mut reverse) {
+                self.flag(l.id, Flags { reverse: Some(reverse), ..Flags::default() });
+            }
+            if matches!(l.content, Content::Video { .. }) {
+                let about = Tip(
+                    t("تجميد", "Freeze"),
+                    t("يوقف الصورة ثانيتين عند المؤشر ثم يكمل الفيديو", "Holds the picture for 2 s at the playhead"),
+                    "",
+                );
+                let (width, text) = (ui.available_width(), t("جمّد الصورة هنا", "Freeze here"));
+                if button(ui, Some(icons::FREEZE), text, false, width, about).clicked() {
+                    self.change(Command::Freeze { id: l.id, t: self.time, seconds: 2.0 });
+                }
+            }
+        });
+    }
+
+    fn fades(&mut self, ui: &mut Ui, l: &Layer) {
+        section(
+            ui,
+            t("ظهور واختفاء تدريجي", "Fades"),
+            matches!(l.content, Content::Audio { .. }),
+            |ui| {
+                let (mut a, mut b) = (l.fade_in, l.fade_out);
+                let changed = number(ui, t("في البداية", "At the start"), &mut a, 0.0..=5.0, 0.0, "s")
+                    | number(ui, t("في النهاية", "At the end"), &mut b, 0.0..=5.0, 0.0, "s");
+                if changed {
+                    let (fade_in, fade_out) = (Some(a), Some(b));
+                    self.change(Command::SetClip { id: l.id, speed: None, crop: None, fade_in, fade_out });
+                }
+            },
+        );
+    }
+
+    fn gradient(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("تدرّج لوني", "Gradient"), l.gradient.is_some(), |ui| {
+            let mut on = l.gradient.is_some();
+            let start = Gradient { from: "#ffd25a".into(), to: "#ff4d6d".into(), angle: 90.0 };
+            let mut g = l.gradient.clone().unwrap_or(start);
+            let mut changed = switch(ui, t("استخدم تدرّجًا", "Use a gradient"), &mut on);
+            if on {
+                changed |= color(ui, t("من", "From"), &mut g.from);
+                changed |= color(ui, t("إلى", "To"), &mut g.to);
+                changed |= number(ui, t("الاتجاه", "Direction"), &mut g.angle, 0.0..=360.0, 90.0, "°");
+            }
+            if changed {
+                self.change(Command::SetGradient { id: l.id, gradient: on.then_some(g) });
+            }
+        });
+    }
+
+    fn outline(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("حدود وظل", "Outline and shadow"), false, |ui| {
+            let mut s = l.style.clone();
+            let changed = number(ui, t("سماكة الحدود", "Outline"), &mut s.outline, 0.0..=60.0, 0.0, "")
+                | color(ui, t("لون الحدود", "Outline colour"), &mut s.outline_color)
+                | number(ui, t("ظل أفقي", "Shadow across"), &mut s.shadow_x, -100.0..=100.0, 0.0, "")
+                | number(ui, t("ظل عمودي", "Shadow down"), &mut s.shadow_y, -100.0..=100.0, 0.0, "")
+                | number(ui, t("نعومة الظل", "Shadow blur"), &mut s.shadow_blur, 0.0..=100.0, 0.0, "")
+                | color(ui, t("لون الظل", "Shadow colour"), &mut s.shadow_color);
+            if changed {
+                self.change(Command::SetStyle { id: l.id, style: s });
+            }
+        });
+    }
+
+    fn motion(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("الانتقالات", "Transitions"), true, |ui| {
+            let (mut a, mut b) = (l.transition_in, l.transition_out);
+            let changed =
+                one_transition(ui, t("عند الظهور", "In"), &mut a) | one_transition(ui, t("عند الاختفاء", "Out"), &mut b);
+            if changed {
+                self.change(Command::SetTransitions { id: l.id, enter: a, exit: b });
+            }
+        });
+        section(ui, t("حركة مستمرة", "Continuous motion"), true, |ui| {
+            let mut kind = l.motion.map(|m| m.kind);
+            let mut m = l.motion.unwrap_or(Motion { kind: MotionKind::Pulse, amount: 0.5, speed: 1.0 });
+            let mut kinds = vec![(None, t("بلا", "None").to_string())];
+            kinds.extend(MotionKind::ALL.map(|k| (Some(k), catalog::motion(k).to_string())));
+            let mut changed = choose(ui, t("النوع", "Kind"), &mut kind, &kinds);
+            if let Some(k) = kind {
+                m.kind = k;
+                if k != MotionKind::Spin {
+                    let mut percent = m.amount * 100.0;
+                    changed |= number(ui, t("القوة", "Strength"), &mut percent, 0.0..=100.0, 50.0, "%");
+                    m.amount = percent / 100.0;
+                }
+                changed |= number(ui, t("السرعة", "Speed"), &mut m.speed, 0.05..=5.0, 1.0, "");
+            }
+            if changed {
+                self.change(Command::SetMotion { id: l.id, motion: kind.map(|_| m) });
+            }
+        });
+        section(ui, t("مفاتيح الحركة", "Keyframes"), true, |ui| {
+            let count: usize = Prop::ALL.iter().map(|p| l.track(*p).keys.len()).sum();
+            if count == 0 {
+                hint(
+                    ui,
+                    t(
+                        "لتحريك المقطع: ضع مفتاحًا، انتقل إلى وقت آخر، ثم حرّكه على اللوحة أو غيّر حجمه.",
+                        "To animate: add a keyframe, move in time, then move or resize the clip on the canvas.",
+                    ),
+                );
+            }
+            let about = Tip(
+                t("أضف مفتاحًا", "Add keyframe"),
+                t("يثبّت المكان والحجم والدوران والشفافية الآن", "Fixes place, size, turn and opacity now"),
+                "K",
+            );
+            let width = ui.available_width();
+            if button(ui, Some(icons::KEY), t("أضف مفتاحًا هنا", "Add keyframe here"), false, width, about).clicked()
+            {
+                self.add_keys();
+            }
+            if count == 0 {
+                return;
+            }
+            // The curve that leaves the last keyframe before the playhead.
+            let before = |p: Prop| l.track(p).keys.iter().rev().find(|k| k.t <= self.time + 1e-3).copied();
+            let mut ease = Prop::ALL.iter().find_map(|p| before(*p)).map_or(Ease::default(), |k| k.ease);
+            let eases = catalog::EASES.map(|e| (e, catalog::ease(e).to_string()));
+            if choose(ui, t("نوع الحركة", "Curve"), &mut ease, &eases) {
+                let set = |p: &Prop| {
+                    let k = before(*p)?;
+                    Some(Command::Keyframe { id: l.id, prop: *p, t: k.t, value: k.v, ease })
+                };
+                let commands = Prop::ALL.iter().filter_map(set).collect();
+                self.change_all(commands);
+            }
+            let about = Tip(
+                t("حذف كل المفاتيح", "Remove all keyframes"),
+                t("يبقى المقطع كما هو الآن", "The clip stays as it is now"),
+                "",
+            );
+            if button(ui, Some(icons::DELETE), t("احذف كل المفاتيح", "Remove all keyframes"), false, width, about)
+                .clicked()
+            {
+                let time = self.time;
+                let set = |p: &&Prop| !l.track(**p).keys.is_empty();
+                let commands = Prop::ALL.iter().filter(set);
+                let commands =
+                    commands.map(|p| Command::Set { id: l.id, prop: *p, value: l.track(*p).at(time) }).collect();
+                self.change_all(commands);
+            }
+        });
+    }
+
+    fn effects(&mut self, ui: &mut Ui, l: &Layer) {
+        let mut effects = l.effects.clone();
+        let mut changed = false;
+        if effects.is_empty() {
+            hint(ui, t("لا توجد مؤثرات على هذا المقطع", "This clip has no effects"));
+        }
+        let mut remove = None;
+        let mut swap = None;
+        for (i, e) in effects.iter_mut().enumerate() {
+            notice(ui, RAISED.gamma_multiply(0.6), |ui| {
+                row(ui, 24.0, |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(ui.available_width() - 60.0, 24.0), egui::Sense::hover());
+                    write(ui.painter(), rect, catalog::effect_name(e), 13.5, TEXT, Side::Start);
+                    let up = Tip(t("لأعلى", "Earlier"), t("الترتيب يغيّر النتيجة", "The order changes the result"), "");
+                    if icon_sized(ui, icons::UP, 24.0, false, up).clicked() && i > 0 {
+                        swap = Some(i);
+                    }
+                    let bin = Tip(t("إزالة المؤثر", "Remove effect"), "", "");
+                    if icon_sized(ui, icons::DELETE, 24.0, false, bin).clicked() {
+                        remove = Some(i);
+                    }
+                });
+                if let Effect::Tint { color: c, .. } | Effect::ChromaKey { color: c, .. } = e {
+                    changed |= color(ui, t("اللون", "Colour"), c);
+                }
+                ui.push_id(i, |ui| {
+                    for (name, value, lo, hi, usual) in catalog::knobs(e) {
+                        changed |= number(ui, name, value, lo..=hi, usual, "");
+                    }
+                });
+            });
+        }
+        if let Some(i) = swap {
+            effects.swap(i, i - 1);
+            changed = true;
+        }
+        if let Some(i) = remove {
+            effects.remove(i);
+            changed = true;
+        }
+        if changed {
+            self.change(Command::SetEffects { id: l.id, effects });
+        }
+        let about = Tip(t("المؤثرات", "Effects"), t("يفتح قسم المؤثرات", "Opens the effects section"), "");
+        let width = ui.available_width();
+        if button(ui, Some(icons::PLUS), t("أضف مؤثرًا", "Add effect"), false, width, about).clicked() {
+            self.section = super::Section::Effects;
+        }
+    }
+
+    fn shape(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("قص الأطراف", "Crop"), true, |ui| {
+            let mut c = [l.crop.left, l.crop.right, l.crop.top, l.crop.bottom].map(|v| v * 100.0);
+            let names =
+                [t("من اليسار", "Left"), t("من اليمين", "Right"), t("من الأعلى", "Top"), t("من الأسفل", "Bottom")];
+            let mut changed = false;
+            for (name, v) in names.iter().zip(&mut c) {
+                changed |= number(ui, name, v, 0.0..=90.0, 0.0, "%");
+            }
+            // The two sides together must leave something.
+            let [left, right, top, bottom] = c.map(|v| v / 100.0);
+            if changed && left + right <= 0.94 && top + bottom <= 0.94 {
+                let crop = Some(Crop { left, top, right, bottom });
+                self.change(Command::SetClip { id: l.id, speed: None, crop, fade_in: None, fade_out: None });
+            }
+        });
+        section(ui, t("القناع", "Mask"), true, |ui| {
+            let mut on = l.mask.is_some();
+            let mut m = l.mask.unwrap_or_default();
+            hint(ui, t("يُظهر جزءًا من المقطع بشكل مستطيل أو دائرة", "Shows part of the clip inside a box or circle"));
+            let mut changed = switch(ui, t("استخدم قناعًا", "Use a mask"), &mut on);
+            if on {
+                let shapes = [(MaskShape::Rect, t("مستطيل", "Rectangle")), (MaskShape::Ellipse, t("دائرة", "Ellipse"))];
+                changed |= segmented(ui, &mut m.shape, &shapes);
+                for (name, v, usual) in [
+                    (t("أفقي", "Across"), &mut m.x, 50.0),
+                    (t("عمودي", "Down"), &mut m.y, 50.0),
+                    (t("العرض", "Width"), &mut m.width, 80.0),
+                    (t("الارتفاع", "Height"), &mut m.height, 80.0),
+                ] {
+                    let mut percent = *v * 100.0;
+                    if number(ui, name, &mut percent, 0.0..=150.0, usual, "%") {
+                        *v = percent / 100.0;
+                        changed = true;
+                    }
+                }
+                changed |= number(ui, t("نعومة الحافة", "Soft edge"), &mut m.feather, 0.0..=200.0, 0.0, "");
+                changed |= switch(ui, t("اعكس القناع", "Invert"), &mut m.invert);
+            }
+            if changed {
+                self.change(Command::SetMask { id: l.id, mask: on.then_some(m) });
+            }
+        });
+    }
+}
+
+fn one_transition(ui: &mut Ui, name: &str, value: &mut Option<Transition>) -> bool {
+    let mut kind = value.map(|t| t.kind);
+    let mut seconds = value.map_or(0.6, |t| t.seconds);
+    let mut kinds = vec![(None, t("بلا", "None").to_string())];
+    kinds.extend(TransitionKind::ALL.map(|k| (Some(k), catalog::transition(k).to_string())));
+    let mut changed = choose(ui, name, &mut kind, &kinds);
+    if kind.is_some() {
+        ui.push_id(name, |ui| changed |= number(ui, t("المدة", "Length"), &mut seconds, 0.05..=5.0, 0.6, "s"));
+    }
+    *value = kind.map(|kind| Transition { kind, seconds });
+    changed
+}
+
+/// Icon and colour of a layer by what it holds.
+pub fn look_of(c: &Content) -> (char, egui::Color32) {
+    let rgb = egui::Color32::from_rgb;
+    match c {
+        Content::Video { .. } => (icons::VIDEO, rgb(28, 110, 128)),
+        Content::Image { .. } => (icons::IMAGE, rgb(66, 96, 165)),
+        Content::Audio { .. } => (icons::AUDIO, rgb(36, 117, 78)),
+        Content::Text { .. } => (icons::TEXT, rgb(158, 104, 38)),
+        Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
+        _ => (icons::SHAPES, rgb(112, 78, 160)),
+    }
+}

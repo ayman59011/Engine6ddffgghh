@@ -4,11 +4,18 @@ use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 const MAX_BLUR: f32 = 200.0;
 
-pub fn apply(mut pix: Pixmap, effects: &[Effect]) -> Pixmap {
+/// `density` turns sizes in layer pixels into picture pixels. `seed` moves the film grain.
+pub fn apply(mut pix: Pixmap, effects: &[Effect], density: f32, seed: u64) -> Pixmap {
     for e in effects {
         match e {
-            Effect::Blur { radius } => pix = blur(pix, radius.clamp(0.0, MAX_BLUR)),
-            Effect::Pixelate { size } => pixelate(&mut pix, size.clamp(1.0, 500.0) as usize),
+            Effect::Blur { radius } => pix = blur(pix, radius.clamp(0.0, MAX_BLUR) * density),
+            Effect::Pixelate { size } => pixelate(&mut pix, (size * density).clamp(1.0, 500.0) as usize),
+            Effect::Sharpen { amount } => sharpen(&mut pix, amount.clamp(0.0, 1.0)),
+            Effect::Glow { radius, amount } => {
+                pix = glow(pix, radius.clamp(0.0, MAX_BLUR) * density, amount.clamp(0.0, 2.0))
+            }
+            Effect::RgbSplit { amount } => split(&mut pix, (amount.clamp(-200.0, 200.0) * density).round() as isize),
+            Effect::Grain { amount } => grain(&mut pix, amount.clamp(0.0, 1.0), seed),
             _ => colour(&mut pix, e),
         }
     }
@@ -72,12 +79,99 @@ fn colour(pix: &mut Pixmap, effect: &Effect) {
                 let edge = ((x * x + y * y) * 2.0).clamp(0.0, 1.0);
                 c = c.map(|v| v * (1.0 - amount.clamp(0.0, 1.0) * edge));
             }
-            Effect::Blur { .. } | Effect::Pixelate { .. } => {}
+            Effect::Levels { shadows, midtones, highlights } => {
+                c = c.map(|v| {
+                    let v = v.clamp(0.0, 1.0);
+                    // Each weight is strongest in its own range of brightness.
+                    let low = (1.0 - v).powi(3) * v.sqrt();
+                    let (middle, high) = (v * (1.0 - v) * 4.0, v.powi(3));
+                    v + low * shadows * 0.8 + middle * midtones * 0.35 + high * highlights * 0.5
+                });
+            }
+            _ => {}
         }
         for i in 0..3 {
             px[i] = (c[i].clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
         }
         px[3] = (alpha * 255.0).round() as u8;
+    });
+}
+
+/// Adds the difference between each pixel and its neighbours.
+fn sharpen(pix: &mut Pixmap, amount: f32) {
+    let (w, h) = (pix.width() as usize, pix.height() as usize);
+    let source = pix.data().to_vec();
+    pix.data_mut().par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let near = [
+                (y * w + x.saturating_sub(1)) * 4,
+                (y * w + (x + 1).min(w - 1)) * 4,
+                (y.saturating_sub(1) * w + x) * 4,
+                ((y + 1).min(h - 1) * w + x) * 4,
+            ];
+            for c in 0..3 {
+                let around = near.iter().map(|n| source[n + c] as f32).sum::<f32>() / 4.0;
+                let v = source[i + c] as f32;
+                row[x * 4 + c] = (v + (v - around) * amount * 3.0).clamp(0.0, source[i + 3] as f32) as u8;
+            }
+        }
+    });
+}
+
+/// Blurs the bright parts and adds them back as light.
+fn glow(pix: Pixmap, radius: f32, amount: f32) -> Pixmap {
+    let mut light = pix.clone();
+    for px in light.data_mut().chunks_exact_mut(4) {
+        let grey = px[..3].iter().map(|c| *c as f32).sum::<f32>() / 765.0;
+        let k = ((grey - 0.35) / 0.4).clamp(0.0, 1.0);
+        px.iter_mut().for_each(|c| *c = (*c as f32 * k) as u8);
+    }
+    let light = blur(light, radius);
+    let Some(mut out) = Pixmap::new(light.width(), light.height()) else { return pix };
+    let inset = ((light.width() - pix.width()) / 2) as i32;
+    out.draw_pixmap(inset, inset, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    for (px, l) in out.data_mut().chunks_exact_mut(4).zip(light.data().chunks_exact(4)) {
+        for c in 0..4 {
+            let (a, b) = (px[c] as f32, l[c] as f32 * amount);
+            px[c] = (a + b.min(255.0) * (1.0 - a / 255.0)).round().min(255.0) as u8;
+        }
+        let alpha = px[3];
+        px[..3].iter_mut().for_each(|c| *c = (*c).min(alpha));
+    }
+    out
+}
+
+/// Takes red from one side and blue from the other.
+fn split(pix: &mut Pixmap, by: isize) {
+    let w = pix.width() as usize;
+    let source = pix.data().to_vec();
+    pix.data_mut().par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, row)| {
+        let at = |x: isize| (y * w + x.clamp(0, w as isize - 1) as usize) * 4;
+        for x in 0..w {
+            let (left, right) = (at(x as isize - by), at(x as isize + by));
+            let px = &mut row[x * 4..x * 4 + 4];
+            (px[0], px[2]) = (source[left], source[right + 2]);
+            px[3] = px[3].max(px[0]).max(px[2]);
+        }
+    });
+}
+
+fn grain(pix: &mut Pixmap, amount: f32, seed: u64) {
+    let w = pix.width() as usize;
+    pix.data_mut().par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, row)| {
+        // A small random generator for each row, the same in every render of the frame.
+        let mut state =
+            (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (y as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03)) | 1;
+        for px in row.chunks_exact_mut(4) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let noise = ((state >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * amount * 0.5 * px[3] as f32;
+            for c in 0..3 {
+                px[c] = (px[c] as f32 + noise).clamp(0.0, px[3] as f32) as u8;
+            }
+        }
     });
 }
 

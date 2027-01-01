@@ -128,7 +128,8 @@ impl Server {
             let dir = s.dir().join("exports");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let out = dir.join(name);
-            studio_render::export(&s.load()?, s.dir(), &out, args.t, &mut |_| true)?;
+            let options = studio_render::Options { at: args.t, ..Default::default() };
+            studio_render::export(&s.load()?, s.dir(), &out, options, &mut |_| true)?;
             text(json!({ "saved": out }))
         }))
     }

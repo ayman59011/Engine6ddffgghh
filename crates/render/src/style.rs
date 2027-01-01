@@ -1,5 +1,6 @@
 //! Masks, outlines, shadows and transitions.
 use crate::effects;
+use std::rc::Rc;
 use studio_core::*;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
@@ -45,12 +46,16 @@ pub struct Motion {
     pub dy: f32,
     pub scale: f32,
     pub opacity: f32,
+    /// Degrees.
+    pub turn: f32,
 }
+
+const STILL: Motion = Motion { dx: 0.0, dy: 0.0, scale: 1.0, opacity: 1.0, turn: 0.0 };
 
 impl Motion {
     /// `since` is the time from the layer's start, or to its end.
-    pub fn of(t: Option<Transition>, since: f32, pix: &mut Pixmap, project: &Project) -> Self {
-        let mut m = Self { dx: 0.0, dy: 0.0, scale: 1.0, opacity: 1.0 };
+    pub fn of(t: Option<Transition>, since: f32, pix: &mut Rc<Pixmap>, project: &Project) -> Self {
+        let mut m = STILL;
         let Some(t) = t else { return m };
         let p = (since / t.seconds).clamp(0.0, 1.0);
         if p >= 1.0 {
@@ -66,13 +71,65 @@ impl Motion {
             TransitionKind::SlideUp => m.dy = (1.0 - p) * h,
             TransitionKind::SlideDown => m.dy = -(1.0 - p) * h,
             TransitionKind::Zoom => (m.scale, m.opacity) = (p, p),
-            TransitionKind::Wipe => shade(pix, |x, _| (p * pw - x + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::Bounce => {
+                // Runs past full size, then settles.
+                let back = p - 1.0;
+                m.scale = (1.0 + 2.7 * back.powi(3) + 1.7 * back.powi(2)).max(0.0);
+                m.opacity = (p * 3.0).min(1.0);
+            }
+            TransitionKind::Spin => (m.turn, m.scale, m.opacity) = ((p - 1.0) * 180.0, p, p),
+            TransitionKind::Blur => {
+                m.opacity = p;
+                let radius = (1.0 - p) * pw.min(ph) * 0.15;
+                *pix = Rc::new(effects::apply((**pix).clone(), &[Effect::Blur { radius }], 1.0, 0));
+            }
+            TransitionKind::Wipe => shade(Rc::make_mut(pix), |x, _| (p * pw - x + 0.5).clamp(0.0, 1.0)),
             TransitionKind::Circle => {
                 let radius = p * pw.hypot(ph) / 2.0;
-                shade(pix, |x, y| (radius - (x - pw / 2.0).hypot(y - ph / 2.0) + 0.5).clamp(0.0, 1.0));
+                shade(Rc::make_mut(pix), |x, y| (radius - (x - pw / 2.0).hypot(y - ph / 2.0) + 0.5).clamp(0.0, 1.0));
             }
         }
         m
+    }
+
+    /// Where a repeating movement puts a layer `since` seconds after its start.
+    pub fn repeating(motion: Option<studio_core::Motion>, since: f32, (w, h): (f32, f32)) -> Self {
+        let Some(m) = motion else { return STILL };
+        let turns = since * m.speed;
+        let wave = (turns * std::f32::consts::TAU).sin();
+        let side = w.min(h);
+        match m.kind {
+            MotionKind::Shake => {
+                // Two waves that never line up look random but repeat exactly in every render.
+                let x = (turns * 41.0).sin() + (turns * 67.3).sin();
+                let y = (turns * 53.7).sin() + (turns * 29.1).sin();
+                let reach = side * 0.06 * m.amount;
+                Self { dx: x * reach, dy: y * reach, turn: x * y * 2.0 * m.amount, ..STILL }
+            }
+            MotionKind::Pulse => Self { scale: 1.0 + wave * 0.25 * m.amount, ..STILL },
+            MotionKind::Float => Self { dy: wave * side * 0.3 * m.amount, ..STILL },
+            MotionKind::Swing => Self { turn: wave * 30.0 * m.amount, ..STILL },
+            MotionKind::Spin => Self { turn: (turns * 360.0) % 360.0, ..STILL },
+        }
+    }
+}
+
+/// Recolours every pixel along a line across the picture, keeping its coverage.
+pub fn gradient(pix: &mut Pixmap, g: &Gradient) {
+    let (from, to) = (parse_color(&g.from).unwrap_or([255; 4]), parse_color(&g.to).unwrap_or([255; 4]));
+    let (w, h) = (pix.width() as f32, pix.height() as f32);
+    let (sin, cos) = g.angle.to_radians().sin_cos();
+    let length = (w * cos.abs() + h * sin.abs()).max(1.0);
+    let width = pix.width() as usize;
+    for (i, px) in pix.data_mut().chunks_exact_mut(4).enumerate() {
+        if px[3] == 0 {
+            continue;
+        }
+        let (x, y) = ((i % width) as f32 - w / 2.0, (i / width) as f32 - h / 2.0);
+        let k = ((x * cos + y * sin) / length + 0.5).clamp(0.0, 1.0);
+        let c = [0, 1, 2, 3].map(|i| from[i] as f32 + (to[i] as f32 - from[i] as f32) * k);
+        let alpha = px[3] as f32 * c[3] / 255.0;
+        px.copy_from_slice(&[c[0] * alpha / 255.0, c[1] * alpha / 255.0, c[2] * alpha / 255.0, alpha].map(|v| v as u8));
     }
 }
 
@@ -100,7 +157,7 @@ pub fn decorate(source: Pixmap, s: &Style) -> Pixmap {
     let mut silhouette = body.clone();
     tint(&mut silhouette, shadow);
     // Blurring grows the picture; its centre does not move.
-    let silhouette = effects::apply(silhouette, &[Effect::Blur { radius: s.shadow_blur }]);
+    let silhouette = effects::apply(silhouette, &[Effect::Blur { radius: s.shadow_blur }], 1.0, 0);
     let Some(mut out) = Pixmap::new(w, h) else { return body };
     let grown = (silhouette.width() - w) as f32 / 2.0;
     let at = Transform::from_translate(s.shadow_x - grown, s.shadow_y - grown);
@@ -119,7 +176,7 @@ fn tint(pix: &mut Pixmap, [r, g, b, a]: [u8; 4]) {
 }
 
 /// A silhouette grown by `radius`, found with a two-pass distance transform.
-fn outline(pix: &Pixmap, radius: f32, color: [u8; 4]) -> Pixmap {
+pub fn outline(pix: &Pixmap, radius: f32, color: [u8; 4]) -> Pixmap {
     let (w, h) = (pix.width() as usize, pix.height() as usize);
     let mut d: Vec<f32> =
         pix.data().chunks_exact(4).map(|p| if p[3] == 0 { f32::MAX } else { 1.0 - p[3] as f32 / 255.0 }).collect();

@@ -5,6 +5,8 @@
 
 mod app;
 mod current;
+mod facts;
+mod files;
 mod mcp;
 mod report;
 
@@ -37,5 +39,5 @@ fn render(args: &[String]) -> Result<(), String> {
         return Err(format!("no project at {project}"));
     }
     let store = Store::open(project)?;
-    studio_render::export(&store.load()?, store.dir(), out.as_ref(), 0.0, &mut |_| true)
+    studio_render::export(&store.load()?, store.dir(), out.as_ref(), Default::default(), &mut |_| true)
 }

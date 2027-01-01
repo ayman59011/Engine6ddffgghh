@@ -4,7 +4,7 @@ mod model;
 mod store;
 pub(crate) mod templates;
 
-pub use command::{apply, parse_color, Command, LayerSpec};
+pub use command::{apply, parse_color, parse_srt, Caption, Command, Flags, LayerSpec};
 pub use model::*;
 pub use store::Store;
 pub use templates::TEMPLATES;

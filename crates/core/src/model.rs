@@ -17,6 +17,9 @@ pub struct Project {
     pub background: String,
     /// Bottom layer first.
     pub layers: Vec<Layer>,
+    /// Files in the library, used or not.
+    #[serde(default)]
+    pub media: Vec<String>,
     pub next_id: u64,
 }
 
@@ -30,12 +33,17 @@ impl Default for Project {
             duration: 5.0,
             background: "#101018".into(),
             layers: Vec::new(),
+            media: Vec::new(),
             next_id: 1,
         }
     }
 }
 
 impl Project {
+    /// End of the last layer.
+    pub fn content_end(&self) -> f32 {
+        self.layers.iter().map(|l| l.end).fold(0.0, f32::max)
+    }
     pub fn layer(&self, id: u64) -> Option<&Layer> {
         self.layers.iter().find(|l| l.id == id)
     }
@@ -45,6 +53,7 @@ impl Project {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Layer {
     pub id: u64,
     pub name: String,
@@ -52,6 +61,11 @@ pub struct Layer {
     pub start: f32,
     pub end: f32,
     pub visible: bool,
+    /// Layers with the same track share a row on the timeline. 0 means a row of its own.
+    pub track: u64,
+    /// Protected from changes in the window.
+    pub locked: bool,
+    pub muted: bool,
     /// Centre of the layer on the canvas, in pixels.
     pub x: Track,
     pub y: Track,
@@ -60,26 +74,148 @@ pub struct Layer {
     pub rotation: Track,
     /// 0 to 1.
     pub opacity: Track,
+    /// Multiplies the loudness of video and audio.
+    pub volume: Track,
+    pub flip_x: bool,
+    pub flip_y: bool,
     pub blend: Blend,
     pub effects: Vec<Effect>,
     /// Playback rate of video and audio.
-    #[serde(default = "one")]
     pub speed: f32,
-    #[serde(default)]
+    /// Plays video and audio backwards.
+    pub reverse: bool,
+    /// Holds a video at this many seconds into its file.
+    pub freeze: Option<f32>,
     pub crop: Crop,
     /// Seconds over which the picture and sound appear and disappear.
-    #[serde(default)]
     pub fade_in: f32,
-    #[serde(default)]
     pub fade_out: f32,
-    #[serde(default)]
     pub style: Style,
-    #[serde(default)]
+    pub text_style: TextStyle,
+    pub gradient: Option<Gradient>,
     pub mask: Option<Mask>,
-    #[serde(default)]
     pub transition_in: Option<Transition>,
-    #[serde(default)]
     pub transition_out: Option<Transition>,
+    pub motion: Option<Motion>,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            content: Content::default(),
+            start: 0.0,
+            end: 1.0,
+            visible: true,
+            track: 0,
+            locked: false,
+            muted: false,
+            x: Track::fixed(0.0),
+            y: Track::fixed(0.0),
+            scale: Track::fixed(1.0),
+            rotation: Track::fixed(0.0),
+            opacity: Track::fixed(1.0),
+            volume: Track::fixed(1.0),
+            flip_x: false,
+            flip_y: false,
+            blend: Blend::Normal,
+            effects: Vec::new(),
+            speed: 1.0,
+            reverse: false,
+            freeze: None,
+            crop: Crop::default(),
+            fade_in: 0.0,
+            fade_out: 0.0,
+            style: Style::default(),
+            text_style: TextStyle::default(),
+            gradient: None,
+            mask: None,
+            transition_in: None,
+            transition_out: None,
+            motion: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+/// How text shows up, letter by letter or word by word, after its layer starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reveal {
+    #[default]
+    None,
+    Letters,
+    Words,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TextStyle {
+    pub bold: bool,
+    pub align: Align,
+    /// Line height as a multiple of the size, 0.8 to 4.
+    pub line_height: f32,
+    /// Colour of a box behind the text; empty for none.
+    pub background: String,
+    pub reveal: Reveal,
+    /// How long the reveal takes.
+    pub reveal_seconds: f32,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            bold: false,
+            align: Align::Center,
+            line_height: 1.7,
+            background: String::new(),
+            reveal: Reveal::None,
+            reveal_seconds: 1.5,
+        }
+    }
+}
+
+/// Recolours text and shapes from one colour to another.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Gradient {
+    pub from: String,
+    pub to: String,
+    /// Degrees: 0 runs left to right, 90 top to bottom.
+    #[serde(default)]
+    pub angle: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionKind {
+    Shake,
+    Pulse,
+    Float,
+    Swing,
+    Spin,
+}
+
+impl MotionKind {
+    pub const ALL: [MotionKind; 5] = [Self::Shake, Self::Pulse, Self::Float, Self::Swing, Self::Spin];
+}
+
+/// A movement that repeats for as long as the layer shows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Motion {
+    pub kind: MotionKind,
+    /// 0 to 1.
+    pub amount: f32,
+    /// Repeats per second, 0.05 to 10.
+    pub speed: f32,
 }
 
 /// Outline and drop shadow, in pixels of the layer. Zero sizes draw nothing.
@@ -93,6 +229,19 @@ pub struct Style {
     pub shadow_blur: f32,
     /// A shadow is drawn when this has some opacity and the offset or blur is not zero.
     pub shadow_color: String,
+}
+
+impl Style {
+    /// The same look on a picture `k` times the size.
+    pub fn scaled(&self, k: f32) -> Self {
+        Self {
+            outline: self.outline * k,
+            shadow_x: self.shadow_x * k,
+            shadow_y: self.shadow_y * k,
+            shadow_blur: self.shadow_blur * k,
+            ..self.clone()
+        }
+    }
 }
 
 impl Default for Style {
@@ -151,10 +300,16 @@ pub enum TransitionKind {
     Wipe,
     /// Revealed by a growing circle.
     Circle,
+    /// Grows past its size and settles.
+    Bounce,
+    /// Turns into place.
+    Spin,
+    /// Comes into focus.
+    Blur,
 }
 
 impl TransitionKind {
-    pub const ALL: [TransitionKind; 8] = [
+    pub const ALL: [TransitionKind; 11] = [
         Self::Fade,
         Self::SlideLeft,
         Self::SlideRight,
@@ -163,6 +318,9 @@ impl TransitionKind {
         Self::Zoom,
         Self::Wipe,
         Self::Circle,
+        Self::Bounce,
+        Self::Spin,
+        Self::Blur,
     ];
 }
 
@@ -196,9 +354,30 @@ impl Layer {
     pub fn source_time(&self, t: f32) -> Option<f32> {
         match &self.content {
             Content::Video { offset, .. } | Content::Audio { offset, .. } => {
-                Some(((t - self.start) * self.speed + offset).max(0.0))
+                let since = if self.reverse { self.end - t } else { t - self.start };
+                Some(self.freeze.unwrap_or(since * self.speed + offset).max(0.0))
             }
             _ => None,
+        }
+    }
+    /// The timeline row this layer is on.
+    pub fn row(&self) -> u64 {
+        if self.track == 0 {
+            self.id
+        } else {
+            self.track
+        }
+    }
+    pub fn is_media(&self) -> bool {
+        matches!(self.content, Content::Video { .. } | Content::Audio { .. })
+    }
+    /// Loudness at `t`, before fades. 0 when nothing is heard.
+    pub fn loudness(&self, t: f32) -> f32 {
+        match &self.content {
+            Content::Video { volume, .. } | Content::Audio { volume, .. } if !self.muted && self.freeze.is_none() => {
+                (volume * self.volume.at(t)).clamp(0.0, 4.0)
+            }
+            _ => 0.0,
         }
     }
     pub fn track(&self, p: Prop) -> &Track {
@@ -208,6 +387,7 @@ impl Layer {
             Prop::Scale => &self.scale,
             Prop::Rotation => &self.rotation,
             Prop::Opacity => &self.opacity,
+            Prop::Volume => &self.volume,
         }
     }
     pub fn track_mut(&mut self, p: Prop) -> &mut Track {
@@ -217,6 +397,7 @@ impl Layer {
             Prop::Scale => &mut self.scale,
             Prop::Rotation => &mut self.rotation,
             Prop::Opacity => &mut self.opacity,
+            Prop::Volume => &mut self.volume,
         }
     }
 }
@@ -245,6 +426,18 @@ pub enum Content {
         #[serde(default)]
         font: String,
     },
+    Shape {
+        kind: ShapeKind,
+        width: f32,
+        height: f32,
+        color: String,
+    },
+    /// Freehand lines on an area of this size.
+    Drawing {
+        width: f32,
+        height: f32,
+        strokes: Vec<Stroke>,
+    },
     Image {
         path: String,
     },
@@ -262,6 +455,38 @@ pub enum Content {
         #[serde(default = "one")]
         volume: f32,
     },
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Content::Rect { width: 300.0, height: 180.0, color: "#ffffff".into(), radius: 0.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    Triangle,
+    Diamond,
+    Hexagon,
+    Star,
+    Heart,
+    Arrow,
+    Bubble,
+    Line,
+}
+
+impl ShapeKind {
+    pub const ALL: [ShapeKind; 8] =
+        [Self::Triangle, Self::Diamond, Self::Hexagon, Self::Star, Self::Heart, Self::Arrow, Self::Bubble, Self::Line];
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Stroke {
+    pub color: String,
+    pub width: f32,
+    /// x and y pairs from the area's top left corner.
+    pub points: Vec<[f32; 2]>,
 }
 
 fn one() -> f32 {
@@ -328,6 +553,29 @@ pub enum Effect {
     Pixelate {
         size: f32,
     },
+    /// 0 to 1.
+    Sharpen {
+        amount: f32,
+    },
+    /// Light spilling from bright parts. Radius in pixels, amount 0 to 2.
+    Glow {
+        radius: f32,
+        amount: f32,
+    },
+    /// Film grain, 0 to 1.
+    Grain {
+        amount: f32,
+    },
+    /// Splits red and blue sideways, in pixels.
+    RgbSplit {
+        amount: f32,
+    },
+    /// Lifts or lowers each range of brightness, -1 to 1.
+    Levels {
+        shadows: f32,
+        midtones: f32,
+        highlights: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -338,10 +586,12 @@ pub enum Prop {
     Scale,
     Rotation,
     Opacity,
+    /// Multiplies the loudness of video and audio.
+    Volume,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 5] = [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity];
+    pub const ALL: [Prop; 6] = [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity, Prop::Volume];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

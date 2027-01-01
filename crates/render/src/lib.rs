@@ -2,15 +2,19 @@
 pub mod audio;
 mod effects;
 mod export;
-mod media;
+pub mod media;
+mod shapes;
 mod style;
 mod text;
 
-pub use export::export;
+pub use export::{export, hardware_encoder, Options};
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::SystemTime;
 use studio_core::*;
-use tiny_skia::*;
+use tiny_skia::{BlendMode, Color, FilterQuality, IntRect, Path as Path_, Pixmap, PixmapPaint, Transform};
 
 /// Holds fonts, decoded pictures and open video decoders between frames.
 pub struct Renderer {
@@ -18,52 +22,98 @@ pub struct Renderer {
     base: PathBuf,
     text: text::Text,
     media: media::Media,
+    /// Each layer's finished picture, drawn again only when something in it changes.
+    looks: HashMap<u64, Look>,
+    /// Natural size of each layer in the last frame, before its scale.
+    pub sizes: Vec<(u64, (f32, f32))>,
+}
+
+struct Look {
+    key: Key,
+    natural: (f32, f32),
+    picture: Rc<Pixmap>,
+}
+
+/// Everything that a layer's picture depends on.
+struct Key {
+    content: Content,
+    crop: Crop,
+    mask: Option<Mask>,
+    effects: Vec<Effect>,
+    style: Style,
+    text_style: TextStyle,
+    gradient: Option<Gradient>,
+    /// Picture pixels for each pixel of the layer: less than 1 when a small copy is enough.
+    density: f32,
+    /// Frame of a video, or of the project for effects that move.
+    frame: u64,
+    /// How much of a text has appeared.
+    shown: usize,
+    modified: Option<SystemTime>,
+}
+
+impl Key {
+    fn same_but_content(&self, o: &Key) -> bool {
+        (self.crop, self.mask, self.density, self.frame, self.shown, self.modified)
+            == (o.crop, o.mask, o.density, o.frame, o.shown, o.modified)
+            && self.effects == o.effects
+            && self.style == o.style
+            && self.text_style == o.text_style
+            && self.gradient == o.gradient
+    }
 }
 
 pub fn resolve(base: &Path, path: &str) -> PathBuf {
     base.join(path)
 }
 
+/// The largest scale that a layer reaches, to choose how finely to read its file.
+fn largest_scale(l: &Layer) -> f32 {
+    l.scale.keys.iter().map(|k| k.v.abs()).fold(l.scale.value.abs(), f32::max)
+}
+
 impl Renderer {
     pub fn new(base: impl Into<PathBuf>) -> Self {
-        Self { base: base.into(), text: text::Text::new(), media: media::Media::default() }
+        Self {
+            base: base.into(),
+            text: text::Text::new(),
+            media: media::Media::default(),
+            looks: HashMap::new(),
+            sizes: Vec::new(),
+        }
     }
 
     /// Draws the frame at `t` seconds. `zoom` below 1 gives a faster, smaller preview.
     /// The pixels are premultiplied RGBA.
     pub fn frame(&mut self, p: &Project, t: f32, zoom: f32) -> Result<Pixmap, String> {
-        let zoom = zoom.clamp(0.05, 1.0);
+        let zoom = zoom.clamp(0.05, 4.0);
         let size = |v: u32| ((v as f32 * zoom).round() as u32).max(1);
         let mut canvas = Pixmap::new(size(p.width), size(p.height)).ok_or("canvas is too large")?;
         let [r, g, b, a] = parse_color(&p.background).unwrap_or([0, 0, 0, 255]);
         canvas.fill(Color::from_rgba8(r, g, b, a));
+        self.sizes.clear();
+        self.looks.retain(|id, _| p.layer(*id).is_some());
+        // A video that is off screen does not need its decoder.
+        self.media.keep(|id| p.layer(id).is_some_and(|l| l.active(t)));
 
         for layer in p.layers.iter().filter(|l| l.active(t)) {
-            let opacity = layer.opacity.at(t).clamp(0.0, 1.0) * layer.fade(t);
-            let scale = layer.scale.at(t);
-            if opacity <= 0.0 || scale.abs() < 1e-3 {
-                continue;
-            }
-            let Some(mut source) = self.source(layer, t, p.fps).map_err(|e| format!("layer '{}': {e}", layer.name))?
-            else {
-                continue;
-            };
-            if let Some(mask) = layer.mask {
-                style::mask(&mut source, &mask);
-            }
-            source = effects::apply(source, &layer.effects);
-            source = style::decorate(source, &layer.style);
+            let found = self.look(p, layer, t, zoom).map_err(|e| format!("layer '{}': {e}", layer.name))?;
+            let Some((mut source, natural, density)) = found else { continue };
+            self.sizes.push((layer.id, natural));
+            let sway = style::Motion::repeating(layer.motion, t - layer.start, natural);
             let enter = style::Motion::of(layer.transition_in, t - layer.start, &mut source, p);
             let exit = style::Motion::of(layer.transition_out, layer.end - t, &mut source, p);
             // Leaving, a slide carries on in the direction it is named after.
-            let (dx, dy) = (enter.dx - exit.dx, enter.dy - exit.dy);
-            let (scale, opacity) = (scale * enter.scale * exit.scale, opacity * enter.opacity * exit.opacity);
-            if scale.abs() < 1e-3 {
+            let (dx, dy) = (enter.dx - exit.dx + sway.dx, enter.dy - exit.dy + sway.dy);
+            let scale = layer.scale.at(t) * enter.scale * exit.scale * sway.scale;
+            let opacity = layer.opacity.at(t).clamp(0.0, 1.0) * layer.fade(t) * enter.opacity * exit.opacity;
+            if opacity <= 0.0 || scale.abs() < 1e-3 {
                 continue;
             }
+            let side = |flip: bool| if flip { -scale } else { scale } / density;
             let transform = Transform::from_translate(-(source.width() as f32) / 2.0, -(source.height() as f32) / 2.0)
-                .post_scale(scale, scale)
-                .post_rotate(layer.rotation.at(t))
+                .post_scale(side(layer.flip_x), side(layer.flip_y))
+                .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
                 .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
                 .post_scale(zoom, zoom);
             let paint = PixmapPaint {
@@ -77,35 +127,131 @@ impl Renderer {
                 },
                 quality: FilterQuality::Bilinear,
             };
-            canvas.draw_pixmap(0, 0, source.as_ref(), &paint, transform, None);
+            canvas.draw_pixmap(0, 0, source.as_ref().as_ref(), &paint, transform, None);
         }
         Ok(canvas)
     }
 
-    /// The layer's own picture at its natural size, or None if it draws nothing.
-    fn source(&mut self, layer: &Layer, t: f32, fps: u32) -> Result<Option<Pixmap>, String> {
-        let picture = match &layer.content {
-            Content::Rect { width, height, color, radius } => {
-                shape(*width, *height, color, |w, h| rounded(w, h, *radius))
-            }
-            Content::Ellipse { width, height, color } => {
-                shape(*width, *height, color, |w, h| Rect::from_xywh(0.0, 0.0, w, h).and_then(PathBuilder::from_oval))
-            }
-            Content::Text { text, size, color, font } => self.text.draw(text, *size, color, font),
-            Content::Image { path } => Some(self.media.image(&resolve(&self.base, path))?),
-            Content::Video { path, .. } => {
-                let at = layer.source_time(t).unwrap_or(0.0);
-                Some(self.media.video(layer.id, &resolve(&self.base, path), at, fps)?)
-            }
-            Content::Audio { .. } => None,
+    /// The layer's picture with everything but its place on the canvas, its natural size
+    /// and its density, or None if it draws nothing.
+    #[allow(clippy::type_complexity)]
+    fn look(
+        &mut self,
+        p: &Project,
+        layer: &Layer,
+        t: f32,
+        zoom: f32,
+    ) -> Result<Option<(Rc<Pixmap>, (f32, f32), f32)>, String> {
+        let mut key = Key {
+            content: Content::Audio { path: String::new(), offset: 0.0, volume: 0.0 },
+            crop: layer.crop,
+            mask: layer.mask,
+            effects: layer.effects.clone(),
+            style: layer.style.clone(),
+            text_style: layer.text_style.clone(),
+            gradient: layer.gradient.clone(),
+            density: 1.0,
+            frame: 0,
+            shown: usize::MAX,
+            modified: None,
         };
-        Ok(picture.map(|p| crop(p, layer.crop)))
+        let moving = layer.effects.iter().any(|e| matches!(e, Effect::Grain { .. }));
+        let seed = (t * p.fps as f32).round() as u64;
+        if moving {
+            key.frame = seed;
+        }
+        match &layer.content {
+            Content::Audio { .. } => return Ok(None),
+            Content::Image { path } | Content::Video { path, .. } => {
+                let needed = zoom * largest_scale(layer);
+                while key.density > 0.1 && key.density / 2.0 >= needed {
+                    key.density /= 2.0;
+                }
+                key.modified = std::fs::metadata(resolve(&self.base, path)).and_then(|m| m.modified()).ok();
+                if let Some(at) = layer.source_time(t) {
+                    key.frame = media::frame_number(at, p.fps);
+                }
+            }
+            Content::Text { text, .. } => {
+                let st = &layer.text_style;
+                let part = ((t - layer.start) / st.reveal_seconds).clamp(0.0, 1.0);
+                key.shown = text::shown(text, st.reveal, part);
+            }
+            _ => {}
+        }
+        if let Some(look) = self.looks.get(&layer.id) {
+            // The content is compared on its own, without copying it, as a drawing can be long.
+            if look.key.content == layer.content && look.key.same_but_content(&key) {
+                return Ok(Some((look.picture.clone(), look.natural, key.density)));
+            }
+        }
+        key.content = layer.content.clone();
+
+        let Some(picture) = self.source(layer, &key, p.fps)? else { return Ok(None) };
+        let natural = (picture.width() as f32 / key.density, picture.height() as f32 / key.density);
+        let mut picture = crop(picture, layer.crop);
+        let natural = if layer.crop == Crop::default() {
+            natural
+        } else {
+            (picture.width() as f32 / key.density, picture.height() as f32 / key.density)
+        };
+        if let Some(mask) = layer.mask {
+            style::mask(&mut picture, &Mask { feather: mask.feather * key.density, ..mask });
+        }
+        picture = effects::apply(picture, &layer.effects, key.density, seed);
+        picture = style::decorate(picture, &layer.style.scaled(key.density));
+        let picture = Rc::new(picture);
+        let density = key.density;
+        self.looks.insert(layer.id, Look { key, natural, picture: picture.clone() });
+        Ok(Some((picture, natural, density)))
     }
 
-    /// Natural size of a layer at `t`, before its scale. Used to pick layers on the canvas.
-    pub fn size_of(&mut self, layer: &Layer, t: f32, fps: u32) -> Option<(f32, f32)> {
-        let p = self.source(layer, t, fps).ok()??;
-        Some((p.width() as f32, p.height() as f32))
+    /// The layer's own picture, or None if it draws nothing.
+    fn source(&mut self, layer: &Layer, key: &Key, fps: u32) -> Result<Option<Pixmap>, String> {
+        let shape = |w: f32, h: f32, color: &str, path: Option<Path_>| {
+            let mut pix = shapes::fill(w, h, color, path?)?;
+            if let Some(g) = &layer.gradient {
+                style::gradient(&mut pix, g);
+            }
+            Some(pix)
+        };
+        Ok(match &layer.content {
+            Content::Rect { width, height, color, radius } => {
+                shape(*width, *height, color, shapes::rounded(*width, *height, *radius))
+            }
+            Content::Ellipse { width, height, color } => {
+                shape(*width, *height, color, shapes::ellipse(*width, *height))
+            }
+            Content::Shape { kind, width, height, color } => {
+                shape(*width, *height, color, shapes::path(*kind, *width, *height))
+            }
+            Content::Drawing { width, height, strokes } => shapes::drawing(*width, *height, strokes),
+            Content::Text { text, size, color, font } => {
+                let st = &layer.text_style;
+                let mut pix = self.text.draw(text, *size, color, font, st, key.shown);
+                if let (Some(pix), Some(g)) = (&mut pix, &layer.gradient) {
+                    style::gradient(pix, g);
+                }
+                match pix {
+                    Some(words) if !st.background.is_empty() => {
+                        let (w, h) = (words.width() as f32, words.height() as f32);
+                        let mut board =
+                            shapes::rounded(w, h, size * 0.25).and_then(|r| shapes::fill(w, h, &st.background, r));
+                        if let Some(b) = &mut board {
+                            b.draw_pixmap(0, 0, words.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+                        }
+                        board
+                    }
+                    other => other,
+                }
+            }
+            Content::Image { path } => Some(self.media.image(&resolve(&self.base, path), key.density)?),
+            Content::Video { path, .. } => {
+                let file = resolve(&self.base, path);
+                Some(self.media.video(layer.id, &file, key.frame, fps, key.density, layer.reverse)?)
+            }
+            Content::Audio { .. } => None,
+        })
     }
 }
 
@@ -117,31 +263,4 @@ fn crop(pix: Pixmap, c: Crop) -> Pixmap {
     let (x, y) = ((c.left * w) as i32, (c.top * h) as i32);
     let size = (((1.0 - c.left - c.right) * w) as u32, ((1.0 - c.top - c.bottom) * h) as u32);
     IntRect::from_xywh(x, y, size.0.max(1), size.1.max(1)).and_then(|r| pix.clone_rect(r)).unwrap_or(pix)
-}
-
-fn shape(w: f32, h: f32, color: &str, path: impl Fn(f32, f32) -> Option<Path_>) -> Option<Pixmap> {
-    let mut pixmap = Pixmap::new(w.ceil() as u32, h.ceil() as u32)?;
-    let [r, g, b, a] = parse_color(color)?;
-    let mut paint = Paint { anti_alias: true, ..Paint::default() };
-    paint.set_color_rgba8(r, g, b, a);
-    pixmap.fill_path(&path(w, h)?, &paint, FillRule::Winding, Transform::identity(), None);
-    Some(pixmap)
-}
-
-type Path_ = tiny_skia::Path;
-
-fn rounded(w: f32, h: f32, radius: f32) -> Option<Path_> {
-    let r = radius.clamp(0.0, w.min(h) / 2.0);
-    let mut b = PathBuilder::new();
-    b.move_to(r, 0.0);
-    b.line_to(w - r, 0.0);
-    b.quad_to(w, 0.0, w, r);
-    b.line_to(w, h - r);
-    b.quad_to(w, h, w - r, h);
-    b.line_to(r, h);
-    b.quad_to(0.0, h, 0.0, h - r);
-    b.line_to(0.0, r);
-    b.quad_to(0.0, 0.0, r, 0.0);
-    b.close();
-    b.finish()
 }

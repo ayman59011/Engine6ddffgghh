@@ -1,0 +1,176 @@
+//! File, undo, the project's name, and export.
+use super::lang::{rtl, t};
+use super::theme::*;
+use super::widgets::*;
+use super::{icons, lock, App, Kind};
+use eframe::egui::{self, pos2, vec2, Id, Rect, Sense, Ui};
+use studio_core::Command;
+
+impl App {
+    pub(super) fn topbar(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        row(ui, 38.0, |ui| {
+            let (rect, home) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+            logo(ui.painter(), rect.shrink(2.0));
+            let about = Tip(
+                t("الصفحة الرئيسية", "Home"),
+                t("مشروع جديد أو فتح مشروع سابق", "Start a project or open an earlier one"),
+                "Ctrl+N",
+            );
+            if tip(home, about).clicked() {
+                self.flush();
+                self.playing = false;
+                self.start = true;
+            }
+            separator(ui);
+            let open = Tip(t("فتح", "Open"), t("يفتح ملف مشروع محفوظ", "Opens a saved project file"), "Ctrl+O");
+            if icon_button(ui, icons::OPEN, false, open).clicked() {
+                self.open_dialog();
+            }
+            let save = Tip(
+                t("حفظ نسخة", "Save a copy"),
+                t(
+                    "مشروعك يُحفظ تلقائيًا. هذا الزر يحفظ نسخة منه في مكان تختاره",
+                    "Your project saves itself. This keeps a copy where you choose",
+                ),
+                "",
+            );
+            if icon_button(ui, icons::SAVE, false, save).clicked() {
+                self.save_copy();
+            }
+            separator(ui);
+            let undo = Tip(t("تراجع", "Undo"), t("يلغي آخر تغيير", "Takes back the last change"), "Ctrl+Z");
+            if icon_button(ui, icons::UNDO, false, undo).clicked() {
+                self.travel(false);
+            }
+            let redo = Tip(t("إعادة", "Redo"), t("يعيد ما تراجعت عنه", "Brings back what you undid"), "Ctrl+Y");
+            if icon_button(ui, icons::REDO, false, redo).clicked() {
+                self.travel(true);
+            }
+        });
+
+        // The name stays in the middle whatever is beside it.
+        let middle = Rect::from_center_size(full.center(), vec2(260.0, 34.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(middle), |ui| {
+            let mut name = self.project.name.clone();
+            let options =
+                super::edit::Options {
+                    hint: t("اسم المشروع", "Project name"), size: 13.5, ..Default::default()
+                };
+            if self.fields.show(ui, Id::unique("project name"), &mut name, options).changed {
+                self.change(Command::SetCanvas {
+                    name: Some(name),
+                    width: None,
+                    height: None,
+                    fps: None,
+                    duration: None,
+                    background: None,
+                });
+            }
+        });
+        let saved = self.draft.is_empty();
+        let x = if rtl() { middle.min.x - 52.0 } else { middle.max.x + 52.0 };
+        let at = Rect::from_center_size(pos2(x, middle.center().y), vec2(84.0, 20.0));
+        let words = if saved { t("محفوظ", "Saved") } else { t("يحفظ…", "Saving…") };
+        write(ui.painter(), at, words, 12.0, if saved { GOOD } else { WEAK }, Side::Center);
+
+        // The far side.
+        let layout = if rtl() {
+            egui::Layout::left_to_right(egui::Align::Center)
+        } else {
+            egui::Layout::right_to_left(egui::Align::Center)
+        };
+        let end = if rtl() {
+            Rect::from_min_max(full.min, pos2(at.min.x - 8.0, full.max.y))
+        } else {
+            Rect::from_min_max(pos2(at.max.x + 8.0, full.min.y), full.max)
+        };
+        ui.scope_builder(egui::UiBuilder::new().max_rect(end).layout(layout), |ui| {
+            self.export_button(ui);
+            separator(ui);
+            let settings = Tip(
+                t("الإعدادات", "Settings"),
+                t("اللغة وربط Claude وأدوات الفيديو", "Language, Claude and video tools"),
+                "",
+            );
+            if icon_button(ui, icons::SETTINGS, false, settings).clicked() {
+                self.dialog.settings = true;
+            }
+            let keys =
+                Tip(t("الاختصارات", "Shortcuts"), t("كل اختصارات لوحة المفاتيح", "Every keyboard shortcut"), "F1");
+            if icon_button(ui, icons::KEYBOARD, false, keys).clicked() {
+                self.dialog.keys = true;
+            }
+        });
+    }
+
+    fn export_button(&mut self, ui: &mut Ui) {
+        let Some(state) = self.export.clone() else {
+            let about = Tip(
+                t("تصدير", "Export"),
+                t("يحفظ الفيديو أو الصورة لتنشرها", "Makes a video or picture to share"),
+                "Ctrl+E",
+            );
+            if button(ui, Some(icons::EXPORT), t("تصدير", "Export"), true, 0.0, about).clicked() {
+                self.dialog.export = true;
+            }
+            return;
+        };
+        let mut s = lock(&state);
+        if let Some(done) = s.done.take() {
+            drop(s);
+            self.export = None;
+            match done {
+                Ok(file) => {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let text =
+                        if rtl() { format!("اكتمل التصدير: {name}") } else { format!("Exported {name}") };
+                    self.toast(Kind::Good, text, Some(file));
+                }
+                Err(e) => self.fail(e),
+            }
+            return;
+        }
+        let stop = Tip(t("إلغاء التصدير", "Cancel export"), "", "");
+        if icon_button(ui, icons::CLOSE, false, stop).clicked() {
+            s.cancel = true;
+        }
+        let (rect, _) = ui.allocate_exact_size(vec2(150.0, 30.0), Sense::hover());
+        ui.painter().rect_filled(rect, RADIUS, RAISED);
+        let done = Rect::from_min_size(rect.min, vec2(rect.width() * s.progress, rect.height()));
+        ui.painter().rect_filled(done, RADIUS, ACCENT_SOFT);
+        let percent = (s.progress * 100.0) as u32;
+        let text = if rtl() { format!("يصدّر {percent}%") } else { format!("Exporting {percent}%") };
+        write(ui.painter(), rect, &text, 12.5, TEXT, Side::Center);
+    }
+
+    fn save_copy(&mut self) {
+        self.flush();
+        let name = format!("{}.json", self.project.name);
+        let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &["json"]).set_file_name(name);
+        let Some(path) = dialog.save_file() else { return };
+        // Media beside the project is named relative to it, which would break in another folder.
+        let mut copy = self.project.clone();
+        let whole = |p: &mut String| *p = self.store.dir().join(&*p).to_string_lossy().into_owned();
+        copy.media.iter_mut().for_each(whole);
+        for l in &mut copy.layers {
+            use studio_core::Content::{Audio, Image, Video};
+            if let Image { path } | Video { path, .. } | Audio { path, .. } = &mut l.content {
+                whole(path);
+            }
+        }
+        let data = serde_json::to_vec_pretty(&copy).unwrap_or_default();
+        match std::fs::write(&path, data) {
+            Ok(()) => self.toast(Kind::Good, t("حُفظت النسخة", "Copy saved"), Some(path)),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+}
+
+pub fn logo(painter: &egui::Painter, rect: Rect) {
+    painter.rect_filled(rect, (rect.width() * 0.26) as u8, ACCENT);
+    let p = |x: f32, y: f32| rect.min + rect.size() * vec2(x, y);
+    let dark = egui::Color32::from_rgb(28, 13, 10);
+    let stroke = egui::Stroke::new(rect.width() * 0.06, dark);
+    painter.add(egui::Shape::convex_polygon(vec![p(0.36, 0.28), p(0.36, 0.72), p(0.74, 0.5)], dark, stroke));
+}

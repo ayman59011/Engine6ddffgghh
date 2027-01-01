@@ -11,15 +11,25 @@ pub const TEMPLATES: [(&str, &str); 6] = [
     ("post", "square social media post"),
 ];
 
-pub(crate) fn build(p: &mut Project, name: &str, title: &str) -> Result<(), String> {
+pub(crate) fn build(p: &mut Project, name: &str, title: &str, at: Option<f32>) -> Result<(), String> {
     let mut next = p.clone();
     next.layers.clear();
-    if name == "post" {
+    if let Some(at) = at {
+        if !(0.0..=MAX_SECONDS).contains(&at) {
+            return Err("insert the design at 0 or later".into());
+        }
+        // A card of its own, rather than one as long as the whole project.
+        next.duration = 5.0;
+    }
+    if at.is_none() && name == "post" {
         (next.width, next.height) = (1080, 1080);
     }
     let (w, h, d) = (next.width as f32, next.height as f32, next.duration);
     let add = |p: &mut Project, content, x, y| {
-        add_layer(p, LayerSpec { content, name: None, start: None, end: None, x: Some(x), y: Some(y) })
+        add_layer(
+            p,
+            LayerSpec { content, name: None, start: None, end: None, x: Some(x), y: Some(y), ..LayerSpec::default() },
+        )
     };
     let words = |text: &str, size: f32, font: &str| Content::Text {
         text: text.to_string(),
@@ -97,6 +107,30 @@ pub(crate) fn build(p: &mut Project, name: &str, title: &str) -> Result<(), Stri
             }
         }
         other => return Err(format!("unknown template '{other}'")),
+    }
+    if let Some(at) = at {
+        let (width, height) = (next.width, next.height);
+        let background = next.background.clone();
+        let mut layers = std::mem::take(&mut next.layers);
+        // The design's own background becomes a layer under it.
+        if background != p.background {
+            let color = background;
+            let content = Content::Rect { width: width as f32, height: height as f32, color, radius: 0.0 };
+            add(&mut next, content, w / 2.0, h / 2.0)?;
+            layers.insert(0, next.layers.remove(0));
+        }
+        let mut whole = p.clone();
+        whole.next_id = next.next_id;
+        for mut l in layers {
+            l.start += at;
+            l.end += at;
+            for prop in Prop::ALL {
+                l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += at);
+            }
+            whole.layers.push(l);
+        }
+        whole.duration = whole.duration.max(at + d).min(MAX_SECONDS);
+        next = whole;
     }
     *p = next;
     Ok(())

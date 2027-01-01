@@ -1,18 +1,36 @@
 //! The window. It changes the project only through commands, like the MCP server does.
-mod panels;
+mod assistant;
+mod canvas;
+mod catalog;
+mod dialogs;
+mod edit;
+mod icons;
+mod inspector;
+mod lang;
+mod library;
 mod player;
+mod recorder;
+mod start;
+mod theme;
+mod thumbs;
 mod timeline;
+mod topbar;
+mod widgets;
 mod worker;
 
-use crate::{current, report};
+use crate::{current, facts, files, report};
 use eframe::egui;
+use lang::t;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 use studio_core::*;
+use studio_render::media;
 
 pub fn run(path: Option<PathBuf>) -> Result<(), String> {
+    // A project opened by its file goes straight to the editor.
+    let start = path.is_none();
     let store = match path {
         Some(p) => Store::open(p)?,
         None => current::open()?,
@@ -22,7 +40,7 @@ pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     // DirectX or Vulkan, down to Windows' software renderer.
     let mut failures = Vec::new();
     for renderer in [eframe::Renderer::Glow, eframe::Renderer::Wgpu] {
-        match std::panic::catch_unwind(|| open_window(store.clone(), renderer)) {
+        match std::panic::catch_unwind(|| open_window(store.clone(), renderer, start)) {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(e)) => failures.push(format!("{renderer:?}: {e}")),
             Err(_) => failures.push(format!("{renderer:?}: crashed")),
@@ -34,14 +52,38 @@ pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     Err(failures.join("\n"))
 }
 
-fn open_window(store: Store, renderer: eframe::Renderer) -> Result<(), String> {
+fn open_window(store: Store, renderer: eframe::Renderer, start: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([800.0, 500.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1360.0, 820.0])
+            .with_min_inner_size([960.0, 600.0])
+            .with_maximized(true)
+            .with_icon(icon()),
         renderer,
         ..Default::default()
     };
-    eframe::run_native("Motion Studio", options, Box::new(|cc| Ok(Box::new(App::new(cc, store)?))))
+    eframe::run_native("Motion Studio", options, Box::new(|cc| Ok(Box::new(App::new(cc, store, start)?))))
         .map_err(|e| e.to_string())
+}
+
+/// The app's mark: a play sign with a keyframe's corner.
+fn icon() -> egui::IconData {
+    const MARK: [(f32, f32); 3] = [(22.0, 17.0), (22.0, 47.0), (49.0, 32.0)];
+    let mut p = Project { width: 64, height: 64, background: "#00000000".into(), ..Project::default() };
+    let rect = Content::Rect { width: 60.0, height: 60.0, color: "#ff6a4d".into(), radius: 16.0 };
+    let points = [MARK[0], MARK[1], MARK[2], MARK[0]].map(|(x, y)| [x, y]).to_vec();
+    let edge = studio_core::Stroke { color: "#1c0d0a".into(), width: 6.0, points };
+    let fill = (0..9).map(|i| studio_core::Stroke {
+        color: "#1c0d0a".into(),
+        width: 6.0,
+        points: vec![[22.0 + i as f32 * 2.5, 18.0 + i as f32 * 1.4], [22.0 + i as f32 * 2.5, 46.0 - i as f32 * 1.4]],
+    });
+    let strokes = fill.chain([edge]).collect();
+    for content in [rect, Content::Drawing { width: 64.0, height: 64.0, strokes }] {
+        let _ = apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } });
+    }
+    let rgba = studio_render::Renderer::new(".").frame(&p, 0.0, 1.0).map(|f| f.take()).unwrap_or_default();
+    egui::IconData { rgba, width: 64, height: 64 }
 }
 
 #[derive(Default)]
@@ -51,27 +93,85 @@ struct Export {
     done: Option<Result<PathBuf, String>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Section {
+    Media,
+    Text,
+    Shapes,
+    Audio,
+    Transitions,
+    Effects,
+    Templates,
+    Assistant,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Good,
+    Bad,
+    Note,
+}
+
+struct Toast {
+    text: String,
+    kind: Kind,
+    since: Instant,
+    /// A file to show in its folder.
+    file: Option<PathBuf>,
+}
+
+/// Whether ffmpeg is there, or being installed.
+#[derive(Clone, Copy, PartialEq)]
+enum Tools {
+    Checking,
+    Ready,
+    Missing,
+    Installing,
+}
+
+/// Freehand drawing on the canvas.
+struct Brush {
+    on: bool,
+    color: String,
+    width: f32,
+    /// The line being drawn, in canvas pixels.
+    points: Vec<[f32; 2]>,
+}
+
 pub struct App {
     store: Store,
+    settings: current::Settings,
     /// What the window shows: the saved project plus any change still being dragged.
     project: Project,
     modified: Option<SystemTime>,
     /// Commands of the drag in progress, saved as one undo step when it ends.
     draft: Vec<(String, Command)>,
-    selected: Option<u64>,
+    /// Selected layers; the last one is shown in the inspector.
+    selected: Vec<u64>,
     time: f32,
     playing: bool,
     last_tick: Instant,
     worker: worker::Worker,
-    message: String,
+    thumbs: thumbs::Thumbs,
+    fields: edit::Fields,
+    toasts: Vec<Toast>,
     export: Option<Arc<Mutex<Export>>>,
-    show_connect: bool,
     checked: Instant,
     /// Sound of the playback in progress.
     sound: Option<Sound>,
     waves: HashMap<PathBuf, Wave>,
-    /// Start, end and pointer position when a timeline drag began.
-    drag_from: Option<(f32, f32, f32)>,
+    section: Section,
+    library: library::State,
+    inspector: inspector::State,
+    timeline: timeline::State,
+    canvas: canvas::State,
+    dialog: dialogs::State,
+    /// The welcome page is showing.
+    start: bool,
+    brush: Brush,
+    recorder: Option<recorder::Recorder>,
+    tools: Arc<Mutex<Tools>>,
+    assistant: assistant::State,
 }
 
 struct Sound {
@@ -83,54 +183,104 @@ struct Sound {
 /// Loudness of a file, filled in by a background thread.
 type Wave = Arc<Mutex<Option<Vec<f32>>>>;
 
-/// Commands with the same key replace each other while dragging.
-fn key(c: &Command) -> String {
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Changes that come many times during a drag. The last one with the same key replaces the others.
+fn repeats(c: &Command) -> Option<String> {
     let kind = std::mem::discriminant(c);
     match c {
-        Command::Set { id, prop, .. } | Command::Keyframe { id, prop, .. } => format!("{kind:?}{id}{prop:?}"),
+        Command::Set { id, prop, .. } => Some(format!("{kind:?}{id}{prop:?}")),
+        Command::Keyframe { id, prop, t, .. } => Some(format!("{kind:?}{id}{prop:?}{t}")),
         Command::UpdateLayer { id, .. }
         | Command::SetEffects { id, .. }
         | Command::SetClip { id, .. }
         | Command::SetStyle { id, .. }
+        | Command::SetTextStyle { id, .. }
+        | Command::SetGradient { id, .. }
+        | Command::SetMotion { id, .. }
         | Command::SetMask { id, .. }
-        | Command::SetTransitions { id, .. } => {
-            format!("{kind:?}{id}")
-        }
-        _ => format!("{kind:?}"),
+        | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
+        Command::SetCanvas { .. } => Some(format!("{kind:?}")),
+        _ => None,
     }
 }
 
+/// An update that changes nothing yet.
+fn update(id: u64) -> Command {
+    Command::UpdateLayer { id, name: None, content: None, start: None, end: None, visible: None, blend: None }
+}
+
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, store: Store) -> Result<Self, String> {
-        // Lets the interface show Arabic letters typed into fields.
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "cairo".into(),
-            Arc::new(egui::FontData::from_static(include_bytes!("../../../../assets/Cairo.ttf"))),
-        );
-        for family in fonts.families.values_mut() {
-            family.push("cairo".into());
-        }
-        cc.egui_ctx.set_fonts(fonts);
+    fn new(cc: &eframe::CreationContext<'_>, store: Store, start: bool) -> Result<Self, String> {
+        theme::install(&cc.egui_ctx);
+        let settings = current::Settings::load();
+        lang::set_english(settings.english);
         let project = store.load()?;
-        Ok(Self {
+        let app = Self {
             modified: modified(&store),
             project,
-            selected: None,
+            settings,
+            selected: Vec::new(),
             draft: Vec::new(),
             time: 0.0,
             playing: false,
             last_tick: Instant::now(),
             worker: worker::Worker::new(cc.egui_ctx.clone()),
-            message: String::new(),
+            thumbs: thumbs::Thumbs::new(&cc.egui_ctx),
+            fields: edit::Fields::new(),
+            toasts: Vec::new(),
             export: None,
-            show_connect: false,
             checked: Instant::now(),
             sound: None,
             waves: HashMap::new(),
-            drag_from: None,
+            section: Section::Media,
+            library: library::State::default(),
+            inspector: inspector::State::default(),
+            timeline: timeline::State::default(),
+            canvas: canvas::State::default(),
+            dialog: dialogs::State::default(),
+            start,
+            brush: Brush { on: false, color: "#ff6a4d".into(), width: 14.0, points: Vec::new() },
+            recorder: None,
+            tools: Arc::new(Mutex::new(Tools::Checking)),
+            assistant: assistant::State::default(),
             store,
-        })
+        };
+        app.check_tools(&cc.egui_ctx);
+        Ok(app)
+    }
+
+    /// Looks for ffmpeg, which can take a moment, without holding the window up.
+    fn check_tools(&self, ctx: &egui::Context) {
+        let (tools, ctx) = (self.tools.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let found = media::available();
+            *lock(&tools) = if found { Tools::Ready } else { Tools::Missing };
+            if found {
+                // Kept for the export window.
+                studio_render::hardware_encoder();
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn toast(&mut self, kind: Kind, text: impl Into<String>, file: Option<PathBuf>) {
+        let text = text.into();
+        self.toasts.retain(|t| t.text != text);
+        self.toasts.push(Toast { text, kind, since: Instant::now(), file });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    fn fail(&mut self, e: impl AsRef<str>) {
+        self.toast(Kind::Bad, lang::explain(e.as_ref()), None);
+    }
+
+    fn note(&mut self, text: &str) {
+        self.toast(Kind::Note, text, None);
     }
 
     fn open(&mut self, path: PathBuf) {
@@ -139,61 +289,109 @@ impl App {
             Ok(s) => {
                 self.store = s;
                 self.draft.clear();
-                self.selected = None;
+                self.selected.clear();
                 self.time = 0.0;
+                self.playing = false;
                 self.sound = None;
+                self.timeline = timeline::State::default();
                 self.reload();
             }
-            Err(e) => self.message = e,
+            Err(e) => self.fail(e),
         }
+    }
+
+    /// Creates a project with a canvas of this size in the home folder and opens it.
+    fn create(&mut self, width: u32, height: u32) {
+        let path = current::unused(t("مشروع", "Project"));
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        self.open(path);
+        let size = Command::SetCanvas {
+            name,
+            width: Some(width),
+            height: Some(height),
+            fps: None,
+            duration: Some(10.0),
+            background: Some("#000000".into()),
+        };
+        if let Err(e) = self.store.edit(vec![size]) {
+            self.fail(e);
+        }
+        self.reload();
+        self.start = false;
     }
 
     fn reload(&mut self) {
         self.modified = modified(&self.store);
         match self.store.load() {
             Ok(p) => self.project = p,
-            Err(e) => self.message = e,
+            Err(e) => self.fail(e),
+        }
+        self.selected.retain(|id| self.project.layer(*id).is_some());
+    }
+
+    /// The layer shown in the inspector.
+    fn current(&self) -> Option<&Layer> {
+        self.selected.last().and_then(|id| self.project.layer(*id))
+    }
+
+    fn select(&mut self, id: u64, add: bool) {
+        if add && self.selected.contains(&id) {
+            self.selected.retain(|s| *s != id);
+        } else {
+            if !add {
+                self.selected.clear();
+            }
+            self.selected.push(id);
         }
     }
 
     /// Shows the change at once; `flush` saves it when the pointer is released.
-    fn change(&mut self, command: Command) {
+    fn change(&mut self, command: Command) -> Option<u64> {
+        self.change_all(vec![command])
+    }
+
+    /// Makes several changes, or none of them. Returns the last layer created, now selected.
+    fn change_all(&mut self, commands: Vec<Command>) -> Option<u64> {
         let mut preview = self.project.clone();
-        match apply(&mut preview, command.clone()) {
-            Ok(created) => {
-                self.project = preview;
-                self.selected = created.or(self.selected);
-                let k = key(&command);
-                // Additions and the like must never replace each other.
-                let repeatable = matches!(
-                    command,
-                    Command::Set { .. }
-                        | Command::Keyframe { .. }
-                        | Command::UpdateLayer { .. }
-                        | Command::SetEffects { .. }
-                        | Command::SetClip { .. }
-                        | Command::SetCanvas { .. }
-                        | Command::SetStyle { .. }
-                        | Command::SetMask { .. }
-                        | Command::SetTransitions { .. }
-                );
-                match self.draft.iter_mut().find(|(old, _)| repeatable && *old == k) {
-                    Some(slot) => slot.1 = command,
-                    None => self.draft.push((k, command)),
+        let mut last = None;
+        for c in &commands {
+            match apply(&mut preview, c.clone()) {
+                Ok(created) => last = created.or(last),
+                Err(e) => {
+                    self.fail(e);
+                    return None;
                 }
-                self.message.clear();
             }
-            Err(e) => self.message = e,
         }
+        self.project = preview;
+        if let Some(id) = last {
+            self.selected = vec![id];
+        }
+        for command in commands {
+            let key = repeats(&command);
+            // An earlier one is replaced only if nothing since then depends on the order.
+            let at = self.draft.iter().rposition(|(k, _)| !k.is_empty() && Some(k) == key.as_ref());
+            match at.filter(|i| self.draft[*i..].iter().all(|(k, _)| !k.is_empty())) {
+                Some(i) => self.draft[i].1 = command,
+                None => self.draft.push((key.unwrap_or_default(), command)),
+            }
+        }
+        last
     }
 
     fn flush(&mut self) {
         if self.draft.is_empty() {
             return;
         }
+        // The project grows when something is moved or stretched past its end.
+        let end = self.project.content_end();
+        if end > self.project.duration + 1e-3 && !self.draft.iter().any(|(_, c)| matches!(c, Command::SetCanvas { .. }))
+        {
+            self.draft.push((String::new(), files::duration(end)));
+        }
         let commands = self.draft.drain(..).map(|(_, c)| c).collect();
         if let Err(e) = self.store.edit(commands) {
-            self.message = e;
+            self.fail(e);
         }
         self.reload();
     }
@@ -202,7 +400,7 @@ impl App {
         self.flush();
         let result = if forward { self.store.redo() } else { self.store.undo() };
         if let Err(e) = result {
-            self.message = e;
+            self.fail(e);
         }
         self.reload();
     }
@@ -213,10 +411,15 @@ impl App {
             self.sound = None;
             return;
         }
-        if self.sound.as_ref().is_none_or(|s| s.of != self.project) {
+        let same = |of: &Project, now: &Project| {
+            // A change to the picture alone does not interrupt the sound.
+            let heard = |p: &Project| -> Vec<Layer> { p.layers.iter().filter(|l| l.is_media()).cloned().collect() };
+            of.duration == now.duration && heard(of) == heard(now)
+        };
+        if self.sound.as_ref().is_none_or(|s| !same(&s.of, &self.project)) {
             self.sound = None;
             let player = player::Player::start(&self.project, self.store.dir(), self.time).unwrap_or_else(|e| {
-                self.message = e;
+                self.fail(e);
                 None
             });
             self.sound = Some(Sound { of: self.project.clone(), player });
@@ -226,9 +429,23 @@ impl App {
             None => self.time += seconds,
         }
         if self.time >= self.project.duration {
-            self.time = 0.0;
             self.sound = None;
+            self.time = 0.0;
+            // A recording ends with the project instead of starting over.
+            self.playing = self.recorder.is_none();
         }
+    }
+
+    fn seek(&mut self, t: f32) {
+        self.time = t.clamp(0.0, self.project.duration);
+        self.sound = None;
+    }
+
+    /// Moves by whole frames.
+    fn step(&mut self, frames: f32) {
+        self.playing = false;
+        let fps = self.project.fps as f32;
+        self.seek(((self.time * fps).round() + frames) / fps);
     }
 
     fn wave(&mut self, path: &str, ctx: &egui::Context) -> Wave {
@@ -240,7 +457,7 @@ impl App {
                 let (out, ctx) = (wave.clone(), ctx.clone());
                 std::thread::spawn(move || {
                     let peaks = studio_render::audio::waveform(&file).unwrap_or_default();
-                    *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(peaks);
+                    *lock(&out) = Some(peaks);
                     ctx.request_repaint();
                 });
                 wave
@@ -248,27 +465,295 @@ impl App {
             .clone()
     }
 
+    /// Cuts the selected layers at the playhead, or every layer there if none is selected.
     fn split(&mut self) {
-        if let Some(id) = self.selected {
-            self.change(Command::Split { id, t: self.time });
+        let t = self.time;
+        let under = |l: &&Layer| t > l.start + 0.01 && t < l.end - 0.01 && !l.locked;
+        let chosen = |l: &&Layer| self.selected.is_empty() || self.selected.contains(&l.id);
+        let ids: Vec<u64> = self.project.layers.iter().filter(under).filter(chosen).map(|l| l.id).collect();
+        if ids.is_empty() {
+            self.note(t_cut());
+            return;
+        }
+        self.change_all(ids.into_iter().map(|id| Command::Split { id, t }).collect());
+    }
+
+    /// Selected layers that are not locked.
+    fn free(&self) -> Vec<u64> {
+        let free = |id: &&u64| self.project.layer(**id).is_some_and(|l| !l.locked);
+        self.selected.iter().filter(free).copied().collect()
+    }
+
+    fn delete(&mut self, close_gap: bool) {
+        let mut ids = self.free();
+        // Later clips first, so that closing a gap does not disturb the next one.
+        ids.sort_by(|a, b| {
+            let start = |id| self.project.layer(id).map_or(0.0, |l| l.start);
+            start(*b).total_cmp(&start(*a))
+        });
+        let make = |id| if close_gap { Command::RippleDelete { id } } else { Command::RemoveLayer { id } };
+        self.change_all(ids.into_iter().map(make).collect());
+        self.selected.retain(|id| self.project.layer(*id).is_some());
+    }
+
+    fn duplicate(&mut self) {
+        let commands = self.selected.iter().map(|id| Command::DuplicateLayer { id: *id }).collect();
+        self.change_all(commands);
+    }
+
+    /// Puts the selected layers on the clipboard, where another project can pick them up too.
+    fn copy(&mut self, ctx: &egui::Context) {
+        let layers: Vec<&Layer> = self.project.layers.iter().filter(|l| self.selected.contains(&l.id)).collect();
+        if !layers.is_empty() {
+            ctx.copy_text(serde_json::to_string(&layers).unwrap_or_default());
         }
     }
 
-    fn export_to(&mut self, out: PathBuf, ctx: egui::Context) {
+    fn paste(&mut self, text: &str) {
+        let Ok(layers) = serde_json::from_str::<Vec<Layer>>(text) else { return };
+        let first = layers.iter().map(|l| l.start).fold(f32::MAX, f32::min);
+        let time = self.time;
+        let commands =
+            layers.into_iter().map(|l| Command::Paste { start: time + l.start - first, layer: Box::new(l) }).collect();
+        self.change_all(commands);
+    }
+
+    /// A path the project keeps: relative when the file is beside it.
+    fn keep(&self, path: &Path) -> String {
+        path.strip_prefix(self.store.dir()).unwrap_or(path).to_string_lossy().into_owned()
+    }
+
+    /// Lists files in the library. Returns those that can be used.
+    fn import(&mut self, paths: Vec<PathBuf>) -> Vec<String> {
+        let known = |p: &PathBuf| {
+            let kind = facts::extension(p);
+            [media::IMAGES, media::VIDEOS, media::SOUNDS].iter().any(|k| k.contains(&kind.as_str()))
+        };
+        let (good, bad): (Vec<_>, Vec<_>) = paths.into_iter().partition(known);
+        if !bad.is_empty() {
+            self.toast(
+                Kind::Bad,
+                t("بعض الملفات من نوع غير مدعوم", "Some files are of a type that is not supported"),
+                None,
+            );
+        }
+        let paths: Vec<String> = good.iter().map(|p| self.keep(p)).collect();
+        if !paths.is_empty() {
+            self.change(Command::AddMedia { paths: paths.clone() });
+        }
+        paths
+    }
+
+    /// Puts a file on the timeline: at `at` on a row of its own, or after the last clip.
+    fn place(&mut self, path: &str, at: Option<f32>) {
+        let kind = facts::extension(Path::new(path));
+        let sound = media::SOUNDS.contains(&kind.as_str());
+        let picture = media::IMAGES.contains(&kind.as_str());
+        let path = path.to_string();
+        let content = if sound {
+            Content::Audio { path, offset: 0.0, volume: 1.0 }
+        } else if picture {
+            Content::Image { path }
+        } else {
+            Content::Video { path, offset: 0.0, volume: 1.0 }
+        };
+        // Videos and pictures follow each other on the lowest row that holds any.
+        let visual = |l: &&Layer| matches!(l.content, Content::Video { .. } | Content::Image { .. });
+        let row = self.project.layers.iter().find(visual).map(Layer::row).filter(|_| at.is_none() && !sound);
+        let after = self.project.layers.iter().filter(|l| Some(l.row()) == row).map(|l| l.end).fold(0.0, f32::max);
+        let start = at.unwrap_or(if sound { self.time } else { after });
+        let end = picture.then_some(start + 4.0);
+        let first = self.project.layers.is_empty();
+        let layer = LayerSpec { content, start: Some(start), end, track: row, ..LayerSpec::default() };
+        let commands = files::complete(&self.project, self.store.dir(), vec![Command::AddLayer { layer }]);
+        if self.change_all(commands).is_some() {
+            if first {
+                // The first clip sets the length.
+                self.change(files::duration(self.project.content_end()));
+            }
+            if at.is_none() {
+                self.time = start;
+            }
+        }
+    }
+
+    /// Where a new text or shape goes: from the playhead, for four seconds.
+    fn slot(&self) -> (f32, f32) {
+        let start = if self.time >= self.project.duration - 0.1 { 0.0 } else { self.time };
+        (start, (start + 4.0).min(self.project.duration.max(start + 0.5)))
+    }
+
+    fn export_to(&mut self, out: PathBuf, options: studio_render::Options, ctx: egui::Context) {
         let state = Arc::new(Mutex::new(Export::default()));
         self.export = Some(state.clone());
-        let (project, base, at) = (self.project.clone(), self.store.dir().to_path_buf(), self.time);
+        self.playing = false;
+        let (project, base) = (self.project.clone(), self.store.dir().to_path_buf());
         std::thread::spawn(move || {
-            let result = studio_render::export(&project, &base, &out, at, &mut |done| {
-                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+            let result = studio_render::export(&project, &base, &out, options, &mut |done| {
+                let mut s = lock(&state);
                 s.progress = done;
                 ctx.request_repaint();
                 !s.cancel
             });
-            state.lock().unwrap_or_else(|e| e.into_inner()).done = Some(result.map(|_| out));
+            lock(&state).done = Some(result.map(|_| out));
             ctx.request_repaint();
         });
     }
+
+    fn finish_recording(&mut self) {
+        let Some(recorder) = self.recorder.take() else { return };
+        self.playing = false;
+        let at = recorder.at;
+        match recorder.stop() {
+            Ok(path) => {
+                let path = self.keep(&path);
+                self.place(&path, Some(at));
+                self.toast(Kind::Good, t("أُضيف التسجيل إلى المشروع", "The recording is on the timeline"), None);
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        if ctx.egui_wants_keyboard_input() || self.dialog.is_open() {
+            return;
+        }
+        let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        let (none, shift, command) = (Modifiers::NONE, Modifiers::SHIFT, Modifiers::COMMAND);
+        if pressed(command | shift, Key::Z) || pressed(command, Key::Y) {
+            self.travel(true);
+        } else if pressed(command, Key::Z) {
+            self.travel(false);
+        }
+        if pressed(command, Key::E) {
+            self.dialog.export = true;
+        }
+        if pressed(command, Key::N) {
+            self.flush();
+            self.start = true;
+        }
+        if pressed(command, Key::O) {
+            self.open_dialog();
+        }
+        if pressed(command, Key::D) {
+            self.duplicate();
+        }
+        if pressed(command, Key::A) {
+            self.selected = self.project.layers.iter().map(|l| l.id).collect();
+        }
+        if pressed(none, Key::F1) {
+            self.dialog.keys = true;
+        }
+        if pressed(none, Key::Space) {
+            self.playing = !self.playing;
+        }
+        if pressed(none, Key::S) || pressed(command, Key::B) {
+            self.split();
+        }
+        if pressed(shift, Key::Delete) {
+            self.delete(true);
+        } else if pressed(none, Key::Delete) || pressed(none, Key::Backspace) {
+            self.delete(false);
+        }
+        if pressed(none, Key::K) {
+            self.add_keys();
+        }
+        for (key, frames) in [(Key::ArrowLeft, -1.0), (Key::ArrowRight, 1.0)] {
+            if pressed(shift, key) {
+                self.step(frames * self.project.fps as f32);
+            } else if pressed(none, key) {
+                self.step(frames);
+            }
+        }
+        if pressed(none, Key::Home) {
+            self.seek(0.0);
+        }
+        if pressed(none, Key::End) {
+            self.seek(self.project.duration);
+        }
+        if pressed(none, Key::Escape) {
+            self.selected.clear();
+            self.brush.on = false;
+        }
+        for event in ctx.input(|i| i.events.clone()) {
+            match event {
+                egui::Event::Copy => self.copy(ctx),
+                egui::Event::Cut => {
+                    self.copy(ctx);
+                    self.delete(false);
+                }
+                egui::Event::Paste(text) => self.paste(&text),
+                _ => {}
+            }
+        }
+    }
+
+    /// Marks the present place, size, turn and opacity of the selected layer as keyframes.
+    fn add_keys(&mut self) {
+        let Some(l) = self.current().cloned() else { return };
+        let t = self.time;
+        let props: &[Prop] = if matches!(l.content, Content::Audio { .. }) { &[Prop::Volume] } else { &Prop::ALL[..5] };
+        let key = |p: &Prop| {
+            let track = l.track(*p);
+            let ease = track.keys.iter().rev().find(|k| k.t <= t).map_or(Ease::default(), |k| k.ease);
+            Command::Keyframe { id: l.id, prop: *p, t, value: track.at(t), ease }
+        };
+        self.change_all(props.iter().map(key).collect());
+    }
+
+    fn open_dialog(&mut self) {
+        let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &["json"]).set_directory(current::home());
+        if let Some(path) = dialog.pick_file() {
+            self.open(path);
+            self.start = false;
+        }
+    }
+
+    /// Files dropped from outside go to the library and onto the timeline.
+    fn dropped(&mut self, ctx: &egui::Context) {
+        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if files.is_empty() {
+            return;
+        }
+        if let [one] = &files[..] {
+            let kind = facts::extension(one);
+            if kind == "json" {
+                self.open(one.clone());
+                self.start = false;
+                return;
+            }
+            if kind == "srt" || kind == "vtt" {
+                self.subtitles(one);
+                return;
+            }
+        }
+        for path in self.import(files) {
+            self.place(&path, None);
+        }
+        self.section = Section::Media;
+    }
+
+    fn subtitles(&mut self, path: &Path) {
+        let captions = std::fs::read(path).map(|d| parse_srt(&String::from_utf8_lossy(&d))).unwrap_or_default();
+        if captions.is_empty() {
+            self.toast(Kind::Bad, t("لم أجد نصوصًا في هذا الملف", "There are no subtitles in this file"), None);
+            return;
+        }
+        let count = captions.len();
+        if self.change(Command::AddCaptions { captions, size: None, color: None }).is_some() {
+            let text = if lang::rtl() {
+                format!("أُضيفت {count} من أسطر الترجمة")
+            } else {
+                format!("Added {count} subtitles")
+            };
+            self.toast(Kind::Good, text, None);
+        }
+    }
+}
+
+fn t_cut() -> &'static str {
+    t("ضع خط الوقت فوق المقطع الذي تريد قصّه", "Put the playhead over the clip to cut")
 }
 
 fn modified(store: &Store) -> Option<SystemTime> {
@@ -284,6 +769,7 @@ impl eframe::App for App {
             if let Ok(s) = current::open() {
                 if s.path != self.store.path {
                     self.open(s.path);
+                    self.start = false;
                 }
             }
             if modified(&self.store) != self.modified {
@@ -291,6 +777,8 @@ impl eframe::App for App {
             }
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        self.thumbs.update(&ctx);
+        self.follow_assistant(&ctx);
 
         let now = Instant::now();
         self.play((now - self.last_tick).as_secs_f32().min(0.25));
@@ -299,17 +787,42 @@ impl eframe::App for App {
         }
         self.last_tick = now;
         self.time = self.time.clamp(0.0, self.project.duration);
-        if self.selected.is_some_and(|id| self.project.layer(id).is_none()) {
-            self.selected = None;
+        if self.recorder.is_some() && !self.playing {
+            self.finish_recording();
         }
+        self.dropped(&ctx);
 
-        self.shortcuts(&ctx);
-        egui::Panel::top("top").show(ui, |ui| self.toolbar(ui));
-        egui::Panel::bottom("timeline").resizable(true).default_size(240.0).show(ui, |ui| self.timeline(ui));
-        egui::Panel::left("layers").exact_size(200.0).show(ui, |ui| self.layer_list(ui));
-        egui::Panel::right("properties").exact_size(260.0).show(ui, |ui| self.properties(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.canvas(ui));
-        self.connect_window(&ctx);
+        let plain = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(10, 6));
+        if self.start {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::BACK))
+                .show(ui, |ui| self.start_page(ui));
+        } else {
+            self.shortcuts(&ctx);
+            egui::Panel::top("top").exact_size(50.0).frame(plain).show(ui, |ui| self.topbar(ui));
+            let tall = ctx.content_rect().height();
+            egui::Panel::bottom("timeline")
+                .resizable(true)
+                .default_size((tall * 0.32).clamp(190.0, 360.0))
+                .size_range(150.0..=tall * 0.6)
+                .frame(egui::Frame::new().fill(theme::PANEL))
+                .show(ui, |ui| self.timeline(ui));
+            // The library is on the side where reading starts.
+            let (near, far) = (360.0, 312.0);
+            let bare = egui::Frame::new().fill(theme::PANEL);
+            let library = |ui: &mut egui::Ui, app: &mut Self| app.library(ui);
+            let inspector = |ui: &mut egui::Ui, app: &mut Self| app.inspector(ui);
+            if lang::rtl() {
+                egui::Panel::right("library").exact_size(near).frame(bare).show(ui, |ui| library(ui, self));
+                egui::Panel::left("inspector").exact_size(far).frame(bare).show(ui, |ui| inspector(ui, self));
+            } else {
+                egui::Panel::left("library").exact_size(near).frame(bare).show(ui, |ui| library(ui, self));
+                egui::Panel::right("inspector").exact_size(far).frame(bare).show(ui, |ui| inspector(ui, self));
+            }
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BACK)).show(ui, |ui| self.canvas(ui));
+        }
+        self.dialogs(&ctx);
+        self.show_toasts(&ctx);
 
         // One undo step per drag, or per visit to a text field.
         if !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input() {
@@ -318,6 +831,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_recording();
         self.flush();
     }
 }

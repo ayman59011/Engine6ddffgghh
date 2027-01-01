@@ -2,7 +2,7 @@ use crate::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct LayerSpec {
     pub content: Content,
     pub name: Option<String>,
@@ -13,6 +13,28 @@ pub struct LayerSpec {
     /// Centre, in canvas pixels. Defaults to the middle of the canvas.
     pub x: Option<f32>,
     pub y: Option<f32>,
+    /// 1 is the natural size.
+    pub scale: Option<f32>,
+    /// Row to share with other layers: another layer's `track`, or its id if that is 0.
+    pub track: Option<u64>,
+}
+
+/// On or off settings of a layer. Leave out what should stay.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Flags {
+    pub locked: Option<bool>,
+    pub muted: Option<bool>,
+    pub flip_x: Option<bool>,
+    pub flip_y: Option<bool>,
+    /// Video and audio only.
+    pub reverse: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Caption {
+    pub start: f32,
+    pub end: f32,
+    pub text: String,
 }
 
 /// One edit. The window and AI apps change a project only through these.
@@ -98,15 +120,96 @@ pub enum Command {
     DuplicateLayer {
         id: u64,
     },
+    /// Removes a layer and moves later ones on its row back to close the gap.
+    RippleDelete {
+        id: u64,
+    },
+    SetFlags {
+        id: u64,
+        flags: Flags,
+    },
+    MoveKeyframe {
+        id: u64,
+        prop: Prop,
+        from: f32,
+        to: f32,
+    },
+    SetTextStyle {
+        id: u64,
+        text_style: TextStyle,
+    },
+    /// Leave `gradient` out to remove it.
+    SetGradient {
+        id: u64,
+        gradient: Option<Gradient>,
+    },
+    /// A repeating movement. Leave `motion` out to remove it.
+    SetMotion {
+        id: u64,
+        motion: Option<Motion>,
+    },
+    /// Holds the picture of a video still for `seconds` from `t`. Later layers on the row move on.
+    Freeze {
+        id: u64,
+        t: f32,
+        seconds: f32,
+    },
+    /// Moves a video's sound to an audio layer of its own.
+    DetachAudio {
+        id: u64,
+    },
+    /// Keeps only these parts of a layer, as [start, end] in project seconds, and closes the gaps.
+    KeepRanges {
+        id: u64,
+        ranges: Vec<[f32; 2]>,
+    },
+    /// Subtitles, all on one row near the bottom.
+    AddCaptions {
+        captions: Vec<Caption>,
+        /// Text size in pixels.
+        size: Option<f32>,
+        color: Option<String>,
+    },
+    /// Puts a layer on another layer's row, above it in the picture. Leave `with` out for a row of its own.
+    JoinRow {
+        id: u64,
+        with: Option<u64>,
+    },
+    /// Lists files in the project's library without showing them.
+    AddMedia {
+        paths: Vec<String>,
+    },
+    /// Changes the canvas and moves and scales everything on it to fit.
+    Resize {
+        width: u32,
+        height: u32,
+    },
+    /// Takes a file out of the library. Layers that use it stay.
+    RemoveMedia {
+        path: String,
+    },
+    /// Moves a whole row up (positive) or down in the stack.
+    MoveRow {
+        id: u64,
+        by: i32,
+    },
+    /// Adds a copied layer.
+    #[schemars(skip)]
+    Paste {
+        layer: Box<Layer>,
+        start: f32,
+    },
     /// Index 0 is the bottom.
     ReorderLayer {
         id: u64,
         index: usize,
     },
-    /// Replaces the layers with a ready design. See `TEMPLATES`.
+    /// Adds a ready design. See `TEMPLATES`.
     Template {
         name: String,
         title: String,
+        /// Where to insert it, in seconds. Leave out to replace every layer.
+        at: Option<f32>,
     },
 }
 
@@ -143,6 +246,24 @@ fn check_content(c: &Content) -> Result<(), String> {
                 return Err("shape size is out of range".into());
             }
             check_color(color)
+        }
+        Content::Shape { width, height, color, .. } => {
+            if !side(*width) || !side(*height) {
+                return Err("shape size is out of range".into());
+            }
+            check_color(color)
+        }
+        Content::Drawing { width, height, strokes } => {
+            if !side(*width) || !side(*height) || strokes.iter().map(|s| s.points.len()).sum::<usize>() > 200_000 {
+                return Err("the drawing is too large".into());
+            }
+            for s in strokes {
+                check_color(&s.color)?;
+                if !(0.5..=500.0).contains(&s.width) || !s.points.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("a stroke needs a width of 0.5 to 500 and points that are numbers".into());
+                }
+            }
+            Ok(())
         }
         Content::Text { text, size, color, font } => {
             if font.len() > 100 {
@@ -185,48 +306,98 @@ fn check_times(start: f32, end: f32) -> Result<(), String> {
 
 pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String> {
     check_content(&spec.content)?;
-    if p.layers.len() >= 500 {
-        return Err("a project holds at most 500 layers".into());
-    }
     let start = spec.start.unwrap_or(0.0);
     let end = spec.end.unwrap_or(p.duration.max(start + 1.0));
     check_times(start, end)?;
     let x = finite(spec.x.unwrap_or(p.width as f32 / 2.0), "x")?;
     let y = finite(spec.y.unwrap_or(p.height as f32 / 2.0), "y")?;
-    let id = p.next_id;
-    p.next_id += 1;
+    let scale = finite(spec.scale.unwrap_or(1.0), "scale")?;
     let kind = match &spec.content {
         Content::Rect { .. } => "Rectangle",
         Content::Ellipse { .. } => "Ellipse",
+        Content::Shape { .. } => "Shape",
+        Content::Drawing { .. } => "Drawing",
         Content::Text { .. } => "Text",
         Content::Image { .. } => "Image",
         Content::Video { .. } => "Video",
         Content::Audio { .. } => "Audio",
     };
-    p.layers.push(Layer {
+    let id = new_id(p)?;
+    let layer = Layer {
         id,
         name: spec.name.unwrap_or_else(|| format!("{kind} {id}")),
         content: spec.content,
         start,
         end,
-        visible: true,
+        track: spec.track.unwrap_or(0),
         x: Track::fixed(x),
         y: Track::fixed(y),
-        scale: Track::fixed(1.0),
-        rotation: Track::fixed(0.0),
-        opacity: Track::fixed(1.0),
-        blend: Blend::Normal,
-        effects: Vec::new(),
-        speed: 1.0,
-        crop: Crop::default(),
-        fade_in: 0.0,
-        fade_out: 0.0,
-        style: Style::default(),
-        mask: None,
-        transition_in: None,
-        transition_out: None,
-    });
+        scale: Track::fixed(scale),
+        ..Layer::default()
+    };
+    if let Content::Image { path } | Content::Video { path, .. } | Content::Audio { path, .. } = &layer.content {
+        let path = path.clone();
+        add_media(p, path);
+    }
+    insert(p, layer);
     Ok(id)
+}
+
+fn add_media(p: &mut Project, path: String) {
+    if !p.media.contains(&path) {
+        p.media.push(path);
+    }
+}
+
+fn new_id(p: &mut Project) -> Result<u64, String> {
+    if p.layers.len() >= 500 {
+        return Err("a project holds at most 500 layers".into());
+    }
+    p.next_id += 1;
+    Ok(p.next_id - 1)
+}
+
+/// Puts a layer above the others on its row, so a row stays together in the stack.
+fn insert(p: &mut Project, layer: Layer) {
+    let i = p.layers.iter().rposition(|l| l.row() == layer.row()).map_or(p.layers.len(), |i| i + 1);
+    p.layers.insert(i, layer);
+}
+
+/// Moves a layer in time together with its animation.
+fn shift(l: &mut Layer, by: f32) {
+    l.start += by;
+    l.end += by;
+    for prop in Prop::ALL {
+        l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += by);
+    }
+}
+
+/// Cuts layer `i` at `t` and returns the id of the later part, which stays on the same row.
+fn split(p: &mut Project, i: usize, t: f32) -> Result<u64, String> {
+    if !(t > p.layers[i].start + 0.01 && t < p.layers[i].end - 0.01) {
+        return Err("the cut must be inside the layer".into());
+    }
+    let id = new_id(p)?;
+    let first = &mut p.layers[i];
+    first.track = first.row();
+    let mut second = first.clone();
+    second.id = id;
+    let (speed, end) = (first.speed, first.end);
+    // Played backwards, the earlier part shows the later part of the file.
+    let part = if first.reverse { &mut first.content } else { &mut second.content };
+    let skip = if second.reverse { end - t } else { t - second.start };
+    if let Content::Video { offset, .. } | Content::Audio { offset, .. } = part {
+        *offset += skip * speed;
+    }
+    (second.start, second.fade_in, second.transition_in) = (t, 0.0, None);
+    (first.end, first.fade_out, first.transition_out) = (t, 0.0, None);
+    p.layers.insert(i + 1, second);
+    Ok(id)
+}
+
+/// Moves layers on `row` that start at or after `from`.
+fn ripple(p: &mut Project, row: u64, from: f32, by: f32) {
+    p.layers.iter_mut().filter(|l| l.row() == row && l.start >= from - 1e-3).for_each(|l| shift(l, by));
 }
 
 /// Applies one command. Returns the id of the layer it created, if any.
@@ -261,24 +432,27 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let l = &p.layers[i];
             let (mut s, e) = (start.unwrap_or(l.start), end.unwrap_or(l.end));
             // Without new content this is a move or trim on the timeline.
-            let moved = content.is_none() && s != l.start && ((e - s) - (l.end - l.start)).abs() < 1e-3;
-            let trimmed = content.is_none() && s != l.start && !moved;
-            if let (true, Content::Video { offset, .. } | Content::Audio { offset, .. }) = (trimmed, &l.content) {
-                // The left edge cannot be dragged to before the file begins.
-                s = s.max(l.start - offset / l.speed);
+            let moved = content.is_none() && start.is_some() && ((e - s) - (l.end - l.start)).abs() < 1e-3;
+            let mut e = e;
+            if let (true, None, Content::Video { offset, .. } | Content::Audio { offset, .. }) =
+                (content.is_none() && !moved, l.freeze, &l.content)
+            {
+                // An edge cannot be dragged to before the file begins.
+                if l.reverse {
+                    e = e.min(l.end + offset / l.speed);
+                } else {
+                    s = s.max(l.start - offset / l.speed);
+                }
             }
             check_times(s, e)?;
             if let Some(c) = &content {
                 check_content(c)?;
             }
             let l = &mut p.layers[i];
-            let delta = s - l.start;
             if moved {
-                for prop in Prop::ALL {
-                    l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += delta);
-                }
-            }
-            if trimmed {
+                shift(l, s - l.start);
+            } else if content.is_none() {
+                let delta = if l.reverse { l.end - e } else { s - l.start };
                 let speed = l.speed;
                 if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut l.content {
                     *offset = (*offset + delta * speed).max(0.0);
@@ -324,26 +498,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         }
         Command::Split { id, t } => {
             let i = index_of(p, id)?;
-            let l = &p.layers[i];
-            if !(t > l.start + 0.01 && t < l.end - 0.01) {
-                return Err("the cut must be inside the layer".into());
-            }
-            if p.layers.len() >= 500 {
-                return Err("a project holds at most 500 layers".into());
-            }
-            let mut second = l.clone();
-            second.id = p.next_id;
-            p.next_id += 1;
-            let speed = second.speed;
-            if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut second.content {
-                *offset += (t - second.start) * speed;
-            }
-            (second.start, second.fade_in, second.transition_in) = (t, 0.0, None);
-            let new_id = second.id;
-            let first = &mut p.layers[i];
-            (first.end, first.fade_out, first.transition_out) = (t, 0.0, None);
-            p.layers.insert(i + 1, second);
-            return Ok(Some(new_id));
+            return split(p, i, t).map(Some);
         }
         Command::SetClip { id, speed, crop, fade_in, fade_out } => {
             let i = index_of(p, id)?;
@@ -352,7 +507,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 if !(0.25..=4.0).contains(&s) {
                     return Err("speed must be 0.25 to 4".into());
                 }
-                if s != 1.0 && !matches!(l.content, Content::Video { .. } | Content::Audio { .. }) {
+                if s != 1.0 && !l.is_media() {
                     return Err("only video and audio have a speed".into());
                 }
             }
@@ -410,22 +565,286 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let i = index_of(p, id)?;
             p.layers.remove(i);
         }
+        Command::RippleDelete { id } => {
+            let i = index_of(p, id)?;
+            let gone = p.layers.remove(i);
+            // A layer that owned its row leaves the row to the others.
+            ripple(p, gone.row(), gone.end, gone.start - gone.end);
+        }
+        Command::SetFlags { id, flags } => {
+            let i = index_of(p, id)?;
+            let l = &mut p.layers[i];
+            if flags.reverse == Some(true) && !l.is_media() {
+                return Err("only video and audio can play backwards".into());
+            }
+            l.locked = flags.locked.unwrap_or(l.locked);
+            l.muted = flags.muted.unwrap_or(l.muted);
+            l.flip_x = flags.flip_x.unwrap_or(l.flip_x);
+            l.flip_y = flags.flip_y.unwrap_or(l.flip_y);
+            l.reverse = flags.reverse.unwrap_or(l.reverse);
+        }
+        Command::MoveKeyframe { id, prop, from, to } => {
+            finite(to, "to")?;
+            let i = index_of(p, id)?;
+            let track = p.layers[i].track_mut(prop);
+            let k = track.keys.iter().position(|k| (k.t - from).abs() <= 1e-3).ok_or("no keyframe at that time")?;
+            let key = track.keys.remove(k);
+            track.set_key(Key { t: to.max(0.0), ..key });
+        }
+        Command::SetTextStyle { id, text_style } => {
+            let i = index_of(p, id)?;
+            if !text_style.background.is_empty() {
+                check_color(&text_style.background)?;
+            }
+            if !(0.8..=4.0).contains(&text_style.line_height) || !(0.05..=60.0).contains(&text_style.reveal_seconds) {
+                return Err("line height is 0.8 to 4 and a reveal lasts 0.05 to 60 seconds".into());
+            }
+            p.layers[i].text_style = text_style;
+        }
+        Command::SetGradient { id, gradient } => {
+            let i = index_of(p, id)?;
+            if let Some(g) = &gradient {
+                check_color(&g.from)?;
+                check_color(&g.to)?;
+                finite(g.angle, "angle")?;
+            }
+            p.layers[i].gradient = gradient;
+        }
+        Command::SetMotion { id, motion } => {
+            let i = index_of(p, id)?;
+            if let Some(m) = motion {
+                if !(0.0..=1.0).contains(&m.amount) || !(0.05..=10.0).contains(&m.speed) {
+                    return Err("motion amount is 0 to 1 and speed 0.05 to 10".into());
+                }
+            }
+            p.layers[i].motion = motion;
+        }
+        Command::Freeze { id, t, seconds } => {
+            let i = index_of(p, id)?;
+            if !matches!(p.layers[i].content, Content::Video { .. }) {
+                return Err("only a video can be frozen".into());
+            }
+            if !(0.05..=MAX_SECONDS).contains(&seconds) {
+                return Err("give a number of seconds to hold".into());
+            }
+            let source = p.layers[i].source_time(t);
+            let mut next = p.clone();
+            let later = split(&mut next, i, t)?;
+            let id = new_id(&mut next)?;
+            let mut still = next.layers[i].clone();
+            ripple(&mut next, still.row(), t, seconds);
+            (still.id, still.freeze, still.start, still.end) = (id, source, t, t + seconds);
+            (still.fade_in, still.transition_in) = (0.0, None);
+            let at = index_of(&next, later)?;
+            next.layers.insert(at, still);
+            *p = next;
+            return Ok(Some(id));
+        }
+        Command::DetachAudio { id } => {
+            let i = index_of(p, id)?;
+            let Content::Video { path, offset, volume } = p.layers[i].content.clone() else {
+                return Err("only a video has sound to take out".into());
+            };
+            let new = new_id(p)?;
+            let mut sound = p.layers[i].clone();
+            (sound.id, sound.track, sound.name) = (new, 0, format!("Audio {new}"));
+            sound.content = Content::Audio { path, offset, volume };
+            (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
+            sound.effects.clear();
+            p.layers[i].muted = true;
+            // Below everything, as sound rows usually are.
+            p.layers.insert(0, sound);
+            return Ok(Some(new));
+        }
+        Command::KeepRanges { id, mut ranges } => {
+            let layer = p.layers[index_of(p, id)?].clone();
+            ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let mut kept: Vec<[f32; 2]> = Vec::new();
+            for [a, b] in ranges {
+                let (a, b) = (a.max(layer.start), b.min(layer.end));
+                match kept.last_mut() {
+                    Some(last) if a <= last[1] => last[1] = last[1].max(b),
+                    _ if b - a > 0.05 => kept.push([a, b]),
+                    _ => {}
+                }
+            }
+            if kept.is_empty() {
+                return Err("nothing would be left of the layer".into());
+            }
+            let mut next = p.clone();
+            // Cut from the end so that earlier times stay valid, then drop the unwanted parts.
+            let mut cuts: Vec<f32> = kept.iter().flatten().copied().collect();
+            cuts.reverse();
+            for t in cuts {
+                let _ = split(&mut next, index_of(p, id)?, t);
+            }
+            let row = next.layers[index_of(&next, id)?].row();
+            let inside = |l: &Layer| {
+                let middle = (l.start + l.end) / 2.0;
+                l.row() != row
+                    || middle < layer.start
+                    || middle > layer.end
+                    || kept.iter().any(|[a, b]| (*a..*b).contains(&middle))
+            };
+            let mut gone: Vec<(f32, f32)> =
+                next.layers.iter().filter(|l| !inside(l)).map(|l| (l.start, l.end)).collect();
+            next.layers.retain(inside);
+            gone.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (start, end) in gone {
+                ripple(&mut next, row, end, start - end);
+            }
+            *p = next;
+        }
+        Command::AddCaptions { captions, size, color } => {
+            if captions.is_empty() || captions.len() > 400 {
+                return Err("give 1 to 400 captions".into());
+            }
+            let mut next = p.clone();
+            let (w, h) = (next.width as f32, next.height as f32);
+            let size = size.unwrap_or(w.min(h) * 0.06);
+            let color = color.unwrap_or_else(|| "#ffffff".into());
+            let mut row = None;
+            for c in captions {
+                let content = Content::Text { text: c.text, size, color: color.clone(), font: String::new() };
+                let (start, end) = (Some(c.start), Some(c.end));
+                let y = Some(h * 0.86);
+                let spec = LayerSpec { content, start, end, y, track: row, ..LayerSpec::default() };
+                let id = add_layer(&mut next, spec)?;
+                let i = index_of(&next, id)?;
+                let l = &mut next.layers[i];
+                l.track = *row.get_or_insert(id);
+                l.style.outline = (size * 0.07).max(1.0);
+                l.text_style.bold = true;
+            }
+            *p = next;
+            return Ok(row);
+        }
+        Command::JoinRow { id, with } => {
+            let i = index_of(p, id)?;
+            let row = match with {
+                Some(other) => {
+                    let j = index_of(p, other)?;
+                    let row = p.layers[j].row();
+                    // Fix the row's name before its owner could leave.
+                    p.layers.iter_mut().filter(|l| l.row() == row).for_each(|l| l.track = row);
+                    row
+                }
+                None => {
+                    let row = p.layers[i].row();
+                    p.layers.iter_mut().filter(|l| l.row() == row).for_each(|l| l.track = row);
+                    // The id may already name a row that others stay on.
+                    if p.layers.iter().any(|l| l.id != id && l.row() == id) {
+                        new_id(p)?
+                    } else {
+                        id
+                    }
+                }
+            };
+            let mut layer = p.layers.remove(i);
+            layer.track = row;
+            if with.is_some() {
+                insert(p, layer);
+            } else {
+                p.layers.insert(i.min(p.layers.len()), layer);
+            }
+        }
+        Command::AddMedia { paths } => {
+            if p.media.len() + paths.len() > 2000 {
+                return Err("the library holds at most 2000 files".into());
+            }
+            for path in &paths {
+                check_path(path)?;
+            }
+            paths.into_iter().for_each(|path| add_media(p, path));
+        }
+        Command::Resize { width, height } => {
+            let (old_w, old_h) = (p.width as f32, p.height as f32);
+            let size = Command::SetCanvas {
+                name: None,
+                width: Some(width),
+                height: Some(height),
+                fps: None,
+                duration: None,
+                background: None,
+            };
+            apply(p, size)?;
+            let (w, h) = (width as f32, height as f32);
+            let k = (w / old_w).min(h / old_h);
+            for l in &mut p.layers {
+                let each = |track: &mut Track, f: &dyn Fn(f32) -> f32| {
+                    track.value = f(track.value);
+                    track.keys.iter_mut().for_each(|key| key.v = f(key.v));
+                };
+                each(&mut l.x, &|v| w / 2.0 + (v - old_w / 2.0) * k);
+                each(&mut l.y, &|v| h / 2.0 + (v - old_h / 2.0) * k);
+                each(&mut l.scale, &|v| v * k);
+            }
+        }
+        Command::RemoveMedia { path } => p.media.retain(|m| *m != path),
+        Command::MoveRow { id, by } => {
+            let row = p.layers[index_of(p, id)?].row();
+            let mut rows: Vec<u64> = Vec::new();
+            for l in &p.layers {
+                if !rows.contains(&l.row()) {
+                    rows.push(l.row());
+                }
+            }
+            let from = rows.iter().position(|r| *r == row).unwrap_or(0);
+            let to = (from as i64 + by as i64).clamp(0, rows.len() as i64 - 1) as usize;
+            let moved = rows.remove(from);
+            rows.insert(to, moved);
+            p.layers.sort_by_key(|l| rows.iter().position(|r| *r == l.row()));
+        }
+        Command::Paste { layer, start } => {
+            check_times(start, start + layer.end - layer.start)?;
+            check_content(&layer.content)?;
+            let id = new_id(p)?;
+            let mut copy = *layer;
+            let by = start - copy.start;
+            shift(&mut copy, by);
+            (copy.id, copy.track) = (id, 0);
+            p.layers.push(copy);
+            return Ok(Some(id));
+        }
         Command::DuplicateLayer { id } => {
             let i = index_of(p, id)?;
+            let new = new_id(p)?;
             let mut copy = p.layers[i].clone();
-            copy.id = p.next_id;
-            p.next_id += 1;
+            (copy.id, copy.track) = (new, 0);
             copy.name.push_str(" copy");
-            let new_id = copy.id;
-            p.layers.insert(i + 1, copy);
-            return Ok(Some(new_id));
+            // Above the whole row, so the row stays together.
+            let row = p.layers[i].row();
+            let at = p.layers.iter().rposition(|l| l.row() == row).unwrap_or(i) + 1;
+            p.layers.insert(at, copy);
+            return Ok(Some(new));
         }
         Command::ReorderLayer { id, index } => {
             let i = index_of(p, id)?;
             let layer = p.layers.remove(i);
             p.layers.insert(index.min(p.layers.len()), layer);
         }
-        Command::Template { name, title } => templates::build(p, &name, &title)?,
+        Command::Template { name, title, at } => templates::build(p, &name, &title, at)?,
     }
     Ok(None)
+}
+
+/// Reads an .srt or .vtt subtitle file.
+pub fn parse_srt(text: &str) -> Vec<Caption> {
+    fn time(s: &str) -> Option<f32> {
+        let s = s.split_whitespace().next()?.replace(',', ".");
+        s.split(':').try_fold(0.0, |total, part| Some(total * 60.0 + part.parse::<f32>().ok()?))
+    }
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let mut out = Vec::new();
+    for block in text.split("\n\n") {
+        let mut lines = block.lines().skip_while(|l| !l.contains("-->"));
+        let Some((a, b)) = lines.next().and_then(|l| l.split_once("-->")) else { continue };
+        let words = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+        if let (Some(start), Some(end), false) = (time(a), time(b), words.is_empty()) {
+            if end > start {
+                out.push(Caption { start, end, text: words });
+            }
+        }
+    }
+    out
 }
