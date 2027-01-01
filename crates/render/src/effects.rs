@@ -210,18 +210,24 @@ fn blur(pix: Pixmap, radius: f32) -> Pixmap {
 /// Box-blurs each row of `src` (w by h) and writes the result transposed into `dst`.
 fn pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: i64) {
     let n = (2 * r + 1) as u32;
-    for y in 0..h {
-        let row = &src[y * w * 4..(y + 1) * w * 4];
+    let mut rows = vec![0; src.len()];
+    rows.par_chunks_mut(w * 4).zip(src.par_chunks(w * 4)).for_each(|(out, row)| {
         let at = |x: i64, c: usize| if x < 0 || x >= w as i64 { 0 } else { row[x as usize * 4 + c] as u32 };
-        let mut sum = [0u32; 4];
-        for c in 0..4 {
-            sum[c] = (-r..=r).map(|x| at(x, c)).sum();
-        }
+        let mut sum: [u32; 4] = std::array::from_fn(|c| (-r..=r).map(|x| at(x, c)).sum());
         for x in 0..w {
-            for c in 0..4 {
-                dst[(x * h + y) * 4 + c] = ((sum[c] + n / 2) / n) as u8;
-                sum[c] = sum[c] + at(x as i64 + r + 1, c) - at(x as i64 - r, c);
+            for (c, sum) in sum.iter_mut().enumerate() {
+                out[x * 4 + c] = ((*sum + n / 2) / n) as u8;
+                *sum = *sum + at(x as i64 + r + 1, c) - at(x as i64 - r, c);
             }
         }
-    }
+    });
+    // Turned in blocks, which is kinder to the processor's cache.
+    dst.par_chunks_mut(h * 4 * 16).enumerate().for_each(|(i, block)| {
+        for y in 0..h {
+            for (j, line) in block.chunks_exact_mut(h * 4).enumerate() {
+                let from = (y * w + i * 16 + j) * 4;
+                line[y * 4..y * 4 + 4].copy_from_slice(&rows[from..from + 4]);
+            }
+        }
+    });
 }

@@ -2,7 +2,8 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::SystemTime;
 use tiny_skia::{IntSize, Pixmap};
 
@@ -102,9 +103,10 @@ struct Decoder {
     path: PathBuf,
     fps: u32,
     child: Child,
-    out: ChildStdout,
+    /// Read ahead on another thread, so that the next frame is ready when it is asked for.
+    frames: Receiver<Pixmap>,
     size: (u32, u32),
-    /// Frame number that `out` yields next.
+    /// Number of the frame that `frames` yields next.
     next: u64,
     last: Option<(u64, Pixmap)>,
 }
@@ -128,20 +130,25 @@ impl Decoder {
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|e| format!("video needs ffmpeg installed ({e})"))?;
-        let out = child.stdout.take().ok_or("no video output")?;
-        Ok(Self { path: path.to_path_buf(), fps, child, out, size, next: frame, last: None })
+        let mut out = child.stdout.take().ok_or("no video output")?;
+        let (send, frames) = sync_channel(2);
+        std::thread::spawn(move || loop {
+            let mut data = vec![0; size.0 as usize * size.1 as usize * 4];
+            let Some(pix) = out.read_exact(&mut data).ok().and_then(|()| premultiply(data, size.0, size.1).ok()) else {
+                break;
+            };
+            if send.send(pix).is_err() {
+                break;
+            }
+        });
+        Ok(Self { path: path.to_path_buf(), fps, child, frames, size, next: frame, last: None })
     }
 
     /// The frame numbered `want`, or the last one if the video is shorter.
     fn read(&mut self, want: u64) -> Result<Pixmap, String> {
         while self.next <= want {
-            let mut data = vec![0; self.size.0 as usize * self.size.1 as usize * 4];
-            if self.out.read_exact(&mut data).is_err() {
-                break;
-            }
-            if self.next == want || self.last.is_none() || self.next + 2 > want {
-                self.last = Some((self.next, premultiply(data, self.size.0, self.size.1)?));
-            }
+            let Ok(pix) = self.frames.recv() else { break };
+            self.last = Some((self.next, pix));
             self.next += 1;
         }
         self.last.as_ref().map(|(_, p)| p.clone()).ok_or_else(|| "the video has no frame here".into())

@@ -9,12 +9,15 @@ mod text;
 
 pub use export::{export, hardware_encoder, Options};
 
+use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 use studio_core::*;
-use tiny_skia::{BlendMode, Color, FilterQuality, IntRect, Path as Path_, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{
+    BlendMode, Color, FilterQuality, IntRect, Path as Path_, Pixmap, PixmapMut, PixmapPaint, PixmapRef, Transform,
+};
 
 /// Holds fonts, decoded pictures and open video decoders between frames.
 pub struct Renderer {
@@ -127,7 +130,7 @@ impl Renderer {
                 },
                 quality: FilterQuality::Bilinear,
             };
-            canvas.draw_pixmap(0, 0, source.as_ref().as_ref(), &paint, transform, None);
+            draw(&mut canvas, source.as_ref().as_ref(), &paint, transform);
         }
         Ok(canvas)
     }
@@ -253,6 +256,19 @@ impl Renderer {
             Content::Audio { .. } => None,
         })
     }
+}
+
+/// Draws a picture on all processor cores, each taking some rows of the canvas.
+fn draw(canvas: &mut Pixmap, picture: PixmapRef, paint: &PixmapPaint, transform: Transform) {
+    let (width, height) = (canvas.width(), canvas.height());
+    let rows = height.div_ceil(rayon::current_num_threads() as u32 * 2).max(32);
+    let bytes = width as usize * 4;
+    canvas.data_mut().par_chunks_mut(rows as usize * bytes).enumerate().for_each(|(i, band)| {
+        let tall = (band.len() / bytes) as u32;
+        if let Some(mut band) = PixmapMut::from_bytes(band, width, tall) {
+            band.draw_pixmap(0, 0, picture, paint, transform.post_translate(0.0, -(i as f32 * rows as f32)), None);
+        }
+    });
 }
 
 fn crop(pix: Pixmap, c: Crop) -> Pixmap {
