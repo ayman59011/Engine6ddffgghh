@@ -874,6 +874,7 @@ impl App {
         if matches!(l.content, Content::Video { .. } | Content::Image { .. }) {
             self.people(ui, l);
         }
+        section(ui, t("قناع حر", "Free mask"), true, |ui| self.free_mask(ui, l));
         section(ui, t("قص الأطراف", "Crop"), true, |ui| {
             let mut c = [l.crop.left, l.crop.right, l.crop.top, l.crop.bottom].map(|v| v * 100.0);
             let names =
@@ -889,7 +890,7 @@ impl App {
                 self.change(Command::SetClip { id: l.id, speed: None, crop, fade_in: None, fade_out: None });
             }
         });
-        section(ui, t("القناع", "Mask"), true, |ui| {
+        section(ui, t("القناع", "Mask"), l.mask.is_some(), |ui| {
             let mut on = l.mask.is_some();
             let mut m = l.mask.unwrap_or_default();
             hint(ui, t("يُظهر جزءًا من المقطع بشكل مستطيل أو دائرة", "Shows part of the clip inside a box or circle"));

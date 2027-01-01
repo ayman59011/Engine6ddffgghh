@@ -51,6 +51,8 @@ struct Key {
     content: Content,
     crop: Crop,
     mask: Option<Mask>,
+    /// The free shape as it is at the moment.
+    outline: Option<Outline>,
     cutout: Option<Cutout>,
     effects: Vec<Effect>,
     style: Style,
@@ -71,6 +73,7 @@ impl Key {
             == (o.crop, o.mask, o.density, o.frame, o.shown, o.modified)
             && self.effects == o.effects
             && self.style == o.style
+            && self.outline == o.outline
             && self.cutout == o.cutout
             && self.text_style == o.text_style
             && self.gradient == o.gradient
@@ -161,6 +164,7 @@ impl Renderer {
             content: Content::Audio { path: String::new(), offset: 0.0, volume: 0.0 },
             crop: layer.crop,
             mask: layer.mask,
+            outline: layer.outline.as_ref().map(|o| Outline { points: o.at(t), keys: Vec::new(), ..*o }),
             cutout: layer.cutout.clone(),
             effects: layer.effects.clone(),
             style: layer.style.clone(),
@@ -212,6 +216,9 @@ impl Renderer {
             let size = (picture.width(), picture.height());
             let mask = self.media.cutout(layer.id, &resolve(&self.base, &c.path), want, p.fps, size, layer.reverse)?;
             effects::cut_out(&mut picture, &mask, c.blur * key.density, c.edge);
+        }
+        if let Some(o) = &key.outline {
+            style::free_mask(&mut picture, o, key.density);
         }
         let natural = (picture.width() as f32 / key.density, picture.height() as f32 / key.density);
         let mut picture = crop(picture, layer.crop);

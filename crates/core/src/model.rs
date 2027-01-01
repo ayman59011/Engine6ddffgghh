@@ -1,4 +1,5 @@
 use crate::curve::Curve;
+use crate::outline::Outline;
 use crate::pace::{self, Pace};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,8 @@ pub struct Layer {
     pub text_style: TextStyle,
     pub gradient: Option<Gradient>,
     pub mask: Option<Mask>,
+    /// A mask of any shape, besides `mask`.
+    pub outline: Option<Outline>,
     /// Where the people are in a picture or video, to take out what is behind them.
     pub cutout: Option<Cutout>,
     pub transition_in: Option<Transition>,
@@ -147,6 +150,7 @@ impl Default for Layer {
             text_style: TextStyle::default(),
             gradient: None,
             mask: None,
+            outline: None,
             cutout: None,
             transition_in: None,
             transition_out: None,

@@ -333,3 +333,43 @@ fn a_colour_file_changes_a_layer_and_a_damaged_one_is_reported() {
     drop(r);
     let _ = std::fs::remove_dir_all(d);
 }
+
+/// A red square 40 wide on a black canvas 100 by 60, from (30, 10) to (70, 50).
+fn square() -> (Project, u64) {
+    let mut p = small();
+    let id = add(&mut p, Content::Rect { width: 40.0, height: 40.0, color: "#ff0000".into(), radius: 0.0 });
+    (p, id)
+}
+
+#[test]
+fn a_free_mask_shows_its_inside_and_moves() {
+    let (mut p, id) = square();
+    let mut r = Renderer::new(".");
+    let red = |f: &tiny_skia::Pixmap, x, y| rgb(f, x, y)[0];
+    let part = |x: f32, w: f32| vec![[x, 0.0], [x + w, 0.0], [x + w, 1.0], [x, 1.0]];
+    let mut o = Outline { points: part(0.0, 0.5), ..Outline::default() };
+    let mut show = |p: &mut Project, o: &Outline, t: f32| {
+        apply(p, Command::SetOutline { id, outline: Some(o.clone()) }).unwrap();
+        r.frame(p, t, 1.0).unwrap()
+    };
+    let f = show(&mut p, &o, 0.5);
+    assert_eq!((red(&f, 31, 30), red(&f, 48, 30), red(&f, 52, 30)), (255, 255, 0));
+    o.invert = true;
+    let f = show(&mut p, &o, 0.5);
+    assert_eq!((red(&f, 48, 30), red(&f, 52, 30)), (0, 255));
+    (o.invert, o.feather) = (false, 16.0);
+    let f = show(&mut p, &o, 0.5);
+    assert!((110..=145).contains(&red(&f, 50, 30)) && red(&f, 45, 30) > 180 && red(&f, 55, 30) < 75);
+    assert!(red(&f, 64, 30) == 0, "the soft edge ends");
+
+    // Half way between two moments the shape is half way too.
+    o.feather = 0.0;
+    o.keys = vec![OutlineKey { t: 0.0, points: part(0.0, 0.25) }, OutlineKey { t: 1.0, points: part(0.75, 0.25) }];
+    let f = show(&mut p, &o, 0.5);
+    assert_eq!((red(&f, 43, 30), red(&f, 47, 30), red(&f, 53, 30), red(&f, 57, 30)), (0, 255, 255, 0));
+    // The shape lies on the whole picture, so cropping does not move it.
+    let crop = Some(Crop { left: 0.25, ..Crop::default() });
+    apply(&mut p, Command::SetClip { id, speed: None, crop, fade_in: None, fade_out: None }).unwrap();
+    let f = r.frame(&p, 0.5, 1.0).unwrap();
+    assert_eq!((red(&f, 38, 30), red(&f, 42, 30), red(&f, 48, 30), red(&f, 53, 30)), (0, 255, 255, 0));
+}

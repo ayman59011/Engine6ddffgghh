@@ -346,3 +346,31 @@ fn groups_hold_through_cuts_and_end_when_one_is_left() {
     apply(&mut p, Command::RemoveLayer { id: ids[1] }).unwrap();
     assert!(p.layers.iter().all(|l| l.group == 0));
 }
+
+#[test]
+fn a_free_mask_goes_with_its_clip() {
+    let s = store("outline");
+    s.edit(vec![text("a")]).unwrap();
+    let p = s.load().unwrap();
+    let id = p.layers[0].id;
+    let (start, end) = (p.layers[0].start, p.layers[0].end);
+    let middle = (start + end) / 2.0;
+    let points = |x: f32| vec![[x, 0.0], [x + 1.0, 0.0], [x, 1.0]];
+    let keys = vec![OutlineKey { t: start, points: points(0.0) }, OutlineKey { t: end, points: points(1.0) }];
+    let o = Outline { points: points(0.0), keys, ..Outline::default() };
+    s.edit(vec![Command::SetOutline { id, outline: Some(o.clone()) }]).unwrap();
+    s.edit(vec![Command::Split { id, t: middle }]).unwrap();
+    let p = s.load().unwrap();
+    assert!(p.layers.len() == 2 && p.layers.iter().all(|l| l.outline.as_ref().unwrap().at(middle) == points(0.5)));
+    let l = p.layer(id).unwrap();
+    let (start, end) = (Some(l.start + 1.0), Some(l.end + 1.0));
+    let moved = Command::UpdateLayer { id, name: None, content: None, start, end, visible: None, blend: None };
+    s.edit(vec![moved]).unwrap();
+    assert_eq!(s.load().unwrap().layer(id).unwrap().outline.as_ref().unwrap().at(middle + 1.0), points(0.5));
+    for _ in 0..3 {
+        s.undo().unwrap();
+    }
+    assert_eq!(s.load().unwrap().layer(id).unwrap().outline, None);
+    let bad = Outline { points: points(0.0)[..2].to_vec(), ..o };
+    assert!(s.edit(vec![Command::SetOutline { id, outline: Some(bad) }]).is_err());
+}

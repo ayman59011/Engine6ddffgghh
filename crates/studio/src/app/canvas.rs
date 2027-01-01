@@ -216,6 +216,9 @@ impl App {
             self.canvas.shift += response.drag_delta();
             return;
         }
+        if self.use_hand(ui, &painter, &response, (rect, fit)) {
+            return;
+        }
         self.edit_on_canvas(ui, &painter, &response, rect, fit);
         response.context_menu(|ui| self.clip_menu(ui));
     }

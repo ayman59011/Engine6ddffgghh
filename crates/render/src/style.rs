@@ -1,8 +1,9 @@
 //! Masks, outlines, shadows and transitions.
 use crate::effects;
+use rayon::prelude::*;
 use std::rc::Rc;
 use studio_core::*;
-use tiny_skia::{Pixmap, PixmapPaint, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
 /// Scales every channel of a premultiplied pixel, which changes only its opacity.
 fn dim(px: &mut [u8], k: f32) {
@@ -12,11 +13,99 @@ fn dim(px: &mut [u8], k: f32) {
 }
 
 /// Calls `keep(x, y)` for each pixel centre and fades it by the result.
-fn shade(pix: &mut Pixmap, keep: impl Fn(f32, f32) -> f32) {
+fn shade(pix: &mut Pixmap, keep: impl Fn(f32, f32) -> f32 + Sync) {
     let w = pix.width() as usize;
-    for (i, px) in pix.data_mut().chunks_exact_mut(4).enumerate() {
-        dim(px, keep((i % w) as f32 + 0.5, (i / w) as f32 + 0.5));
+    pix.data_mut().par_chunks_exact_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            dim(px, keep(x as f32 + 0.5, y as f32 + 0.5));
+        }
+    });
+}
+
+/// How much of each pixel a soft shape covers, kept only where the shape is.
+struct Cover {
+    pix: Pixmap,
+    /// Where the kept part starts, and its pixels for each pixel of the picture.
+    from: (f32, f32),
+    scale: f32,
+}
+
+impl Cover {
+    /// `area` is what the shape can reach on a picture of `size`, as left, top, right and bottom.
+    /// `draw` paints it white through a transform. `soft` is the width of its edge in pixels.
+    fn new(
+        area: [f32; 4],
+        size: (f32, f32),
+        soft: f32,
+        draw: impl FnOnce(&mut Pixmap, &Paint, Transform),
+    ) -> Option<Self> {
+        // A very soft edge needs no fine picture.
+        let scale = (24.0 / soft.max(1.0)).min(1.0);
+        let edge = soft * 1.6 + 2.0 / scale;
+        let from = ((area[0].max(0.0) - edge).floor(), (area[1].max(0.0) - edge).floor());
+        let (w, h) = (area[2].min(size.0) + edge - from.0, area[3].min(size.1) + edge - from.1);
+        if w <= 2.0 * edge - 2.0 || h <= 2.0 * edge - 2.0 {
+            return None;
+        }
+        let mut pix = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32)?;
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(255, 255, 255, 255);
+        draw(&mut pix, &paint, Transform::from_translate(-from.0, -from.1).post_scale(scale, scale));
+        let before = pix.width();
+        let pix = effects::blur(pix, soft * scale / 2.0);
+        let grown = (pix.width() - before) as f32 / 2.0 / scale;
+        Some(Self { pix, from: (from.0 - grown, from.1 - grown), scale })
     }
+
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let (x, y) = ((x - self.from.0) * self.scale - 0.5, (y - self.from.1) * self.scale - 0.5);
+        let (w, h) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (i, j) = (x.floor() as i32, y.floor() as i32);
+        if i < 0 || j < 0 || i + 1 >= w || j + 1 >= h {
+            return 0.0;
+        }
+        let (fx, fy) = (x - i as f32, y - j as f32);
+        let data = self.pix.data();
+        let one = |i: i32, j: i32| data[((j * w + i) * 4 + 3) as usize] as f32 / 255.0;
+        let across = |j: i32| one(i, j) + (one(i + 1, j) - one(i, j)) * fx;
+        across(j) + (across(j + 1) - across(j)) * fy
+    }
+}
+
+/// Left, top, right and bottom of some points.
+fn bounds(points: &[[f32; 2]]) -> [f32; 4] {
+    points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, [x, y]| {
+        [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)]
+    })
+}
+
+/// Keeps what is inside the shape `o`, or outside it.
+pub fn free_mask(pix: &mut Pixmap, o: &Outline, density: f32) {
+    let (w, h) = (pix.width() as f32, pix.height() as f32);
+    let line: Vec<[f32; 2]> = outline::line(&o.points, o.smooth).iter().map(|[x, y]| [x * w, y * h]).collect();
+    let mut b = PathBuilder::new();
+    for (i, [x, y]) in line.iter().enumerate() {
+        if i == 0 {
+            b.move_to(*x, *y);
+        } else {
+            b.line_to(*x, *y);
+        }
+    }
+    b.close();
+    let cover = b.finish().and_then(|path| {
+        Cover::new(bounds(&line), (w, h), o.feather * density, |pix, paint, to| {
+            let paint = Paint { anti_alias: true, ..paint.clone() };
+            pix.fill_path(&path, &paint, FillRule::Winding, to, None)
+        })
+    });
+    shade(pix, |x, y| {
+        let k = cover.as_ref().map_or(0.0, |c| c.at(x, y));
+        if o.invert {
+            1.0 - k
+        } else {
+            k
+        }
+    });
 }
 
 pub fn mask(pix: &mut Pixmap, m: &Mask) {

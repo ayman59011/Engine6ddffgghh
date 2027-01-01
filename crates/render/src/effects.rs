@@ -249,7 +249,7 @@ pub fn cut_out(pix: &mut Pixmap, mask: &Pixmap, blurred: f32, edge: f32) {
 }
 
 /// Three box blurs, close to a Gaussian. The picture grows so the edges can spread.
-fn blur(pix: Pixmap, radius: f32) -> Pixmap {
+pub fn blur(pix: Pixmap, radius: f32) -> Pixmap {
     let r = (radius / 2.0).round() as i64;
     if r < 1 {
         return pix;

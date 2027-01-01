@@ -592,6 +592,9 @@ impl App {
     /// Keyframes of the selected clip, which can be dragged in time.
     fn keys(&mut self, ui: &mut Ui, l: &Layer, bar: Rect, scale: Scale) {
         let mut times: Vec<f32> = Prop::ALL.iter().flat_map(|p| l.track(*p).keys.iter().map(|k| k.t)).collect();
+        // The free mask moves with keyframes of its own.
+        let shapes = l.outline.iter().flat_map(|o| &o.keys);
+        times.extend(shapes.map(|k| k.t));
         times.sort_by(f32::total_cmp);
         times.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
         for time in times {
@@ -615,13 +618,13 @@ impl App {
                 self.timeline.key = None;
                 let has = |p: &&Prop| l.track(**p).keys.iter().any(|k| (k.t - from).abs() <= 1e-3);
                 let commands = Prop::ALL.iter().filter(has);
-                let commands = commands.map(|p| Command::MoveKeyframe { id: l.id, prop: *p, from, to }).collect();
-                self.change_all(commands);
+                let commands = commands.map(|p| Command::MoveKeyframe { id: l.id, prop: *p, from, to });
+                self.change_all(commands.chain(shape_key(l, from, Some(to))).collect());
             }
             response.context_menu(|ui| {
                 if menu_item(ui, icons::DELETE, t("احذف هذا المفتاح", "Remove this keyframe"), "", true) {
                     let commands = Prop::ALL.iter().map(|p| Command::RemoveKeyframe { id: l.id, prop: *p, t: time });
-                    self.change_all(commands.collect());
+                    self.change_all(commands.chain(shape_key(l, time, None)).collect());
                 }
             });
             let about = Tip(
@@ -859,4 +862,16 @@ impl App {
             self.change(Command::JoinRow { id: l.id, with: None });
         }
     }
+}
+
+/// Moves the free mask's keyframe at `from`, or removes it.
+fn shape_key(l: &Layer, from: f32, to: Option<f32>) -> Option<Command> {
+    let mut outline = l.outline.clone()?;
+    let i = outline.keys.iter().position(|k| (k.t - from).abs() <= 1e-3)?;
+    let key = outline.keys.remove(i);
+    outline.points.clone_from(&key.points);
+    if let Some(t) = to {
+        outline.put_key(t, key.points);
+    }
+    Some(Command::SetOutline { id: l.id, outline: Some(outline) })
 }

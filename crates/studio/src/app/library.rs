@@ -412,6 +412,7 @@ impl App {
             };
             let width = ui.available_width();
             if button(ui, Some(icons::BRUSH), text, on, width, about).clicked() {
+                self.take(super::hand::Tool::None);
                 self.brush.on = !on;
                 self.playing = false;
             }

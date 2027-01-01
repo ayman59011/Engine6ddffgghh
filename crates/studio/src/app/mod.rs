@@ -4,6 +4,7 @@ mod canvas;
 mod catalog;
 mod dialogs;
 mod edit;
+mod hand;
 mod icons;
 mod inspector;
 mod lang;
@@ -175,6 +176,7 @@ pub struct App {
     /// The welcome page is showing.
     start: bool,
     brush: Brush,
+    hand: hand::State,
     recorder: Option<recorder::Recorder>,
     tools: Arc<Mutex<Tools>>,
     assistant: assistant::State,
@@ -218,6 +220,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }
         | Command::SetMask { id, .. }
+        | Command::SetOutline { id, .. }
         | Command::SetCutout { id, cutout: Some(_) }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
         Command::SetCanvas { .. } => Some(format!("{kind:?}")),
@@ -262,6 +265,7 @@ impl App {
             dialog: dialogs::State::default(),
             start,
             brush: Brush { on: false, color: "#ff6a4d".into(), width: 14.0, points: Vec::new() },
+            hand: hand::State::default(),
             recorder: None,
             tools: Arc::new(Mutex::new(Tools::Checking)),
             assistant: assistant::State::default(),
@@ -771,6 +775,9 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if ctx.egui_wants_keyboard_input() || self.dialog.is_open() {
+            return;
+        }
+        if self.hand_keys(ctx) {
             return;
         }
         let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));

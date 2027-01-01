@@ -122,6 +122,11 @@ pub enum Command {
         id: u64,
         mask: Option<Mask>,
     },
+    /// A mask of any shape, still or moving. Leave `outline` out to remove it.
+    SetOutline {
+        id: u64,
+        outline: Option<Outline>,
+    },
     /// Sets both ends; leave one out for no transition there.
     SetTransitions {
         id: u64,
@@ -414,6 +419,9 @@ fn shift(l: &mut Layer, by: f32) {
     for prop in Prop::ALL {
         l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += by);
     }
+    if let Some(o) = &mut l.outline {
+        o.keys.iter_mut().for_each(|k| k.t += by);
+    }
 }
 
 /// Cuts layer `i` at `t` and returns the id of the later part, which stays on the same row.
@@ -657,6 +665,11 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             p.layers[i].mask = mask;
         }
+        Command::SetOutline { id, outline } => {
+            let i = index_of(p, id)?;
+            outline.as_ref().map_or(Ok(()), Outline::check)?;
+            p.layers[i].outline = outline;
+        }
         Command::SetTransitions { id, enter, exit } => {
             let i = index_of(p, id)?;
             if ![enter, exit].iter().flatten().all(|t| (0.05..=30.0).contains(&t.seconds)) {
@@ -767,7 +780,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             sound.content = Content::Audio { path, offset, volume };
             (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
             sound.effects.clear();
-            sound.cutout = None;
+            (sound.cutout, sound.outline) = (None, None);
             p.layers[i].muted = true;
             // Below everything, as sound rows usually are.
             p.layers.insert(0, sound);
