@@ -75,8 +75,8 @@ fn calm(spots: &[track::Spot]) -> Vec<track::Spot> {
         let reach = i.min(spots.len() - 1 - i).min(2);
         let part = |d: usize| [[1.0, 0.0, 0.0], [2.0, 1.0, 0.0], [6.0, 4.0, 1.0]][reach][d];
         let mut sum = [0.0; 4];
-        for s in i - reach..=i + reach {
-            let (w, p) = (part(s.abs_diff(i)), spots[s]);
+        for (k, p) in spots[i - reach..=i + reach].iter().enumerate() {
+            let w = part(k.abs_diff(reach));
             for (sum, v) in sum.iter_mut().zip([1.0, p.x, p.y, p.size]) {
                 *sum += w * v;
             }

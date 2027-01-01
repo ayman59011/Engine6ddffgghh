@@ -40,7 +40,7 @@ impl Cover {
         draw: impl FnOnce(&mut Pixmap, &Paint, Transform),
     ) -> Option<Self> {
         // A very soft edge needs no fine picture.
-        let scale = (24.0 / soft.max(1.0)).min(1.0);
+        let scale = (8.0 / soft.max(1.0)).min(1.0);
         let edge = soft * 1.6 + 2.0 / scale;
         let from = ((area[0].max(0.0) - edge).floor(), (area[1].max(0.0) - edge).floor());
         let (w, h) = (area[2].min(size.0) + edge - from.0, area[3].min(size.1) + edge - from.1);
@@ -120,8 +120,8 @@ pub fn left_by(erased: &[Wipe], (w, h): (u32, u32)) -> Vec<u8> {
     left
 }
 
-/// Fades each pixel to what is left of it, but not below `least`.
-pub fn erase(pix: &mut Pixmap, left: &[u8], least: f32) {
+/// Fades each pixel to the part of it that stays, 0 to 255, but not below `least`.
+pub fn fade(pix: &mut Pixmap, left: &[u8], least: f32) {
     let w = pix.width() as usize;
     pix.data_mut().par_chunks_exact_mut(w * 4).zip(left.par_chunks_exact(w)).for_each(|(row, left)| {
         for (px, k) in row.chunks_exact_mut(4).zip(left) {
@@ -130,10 +130,11 @@ pub fn erase(pix: &mut Pixmap, left: &[u8], least: f32) {
     });
 }
 
-/// Keeps what is inside the shape `o`, or outside it.
-pub fn free_mask(pix: &mut Pixmap, o: &Outline, density: f32) {
-    let (w, h) = (pix.width() as f32, pix.height() as f32);
-    let line: Vec<[f32; 2]> = outline::line(&o.points, o.smooth).iter().map(|[x, y]| [x * w, y * h]).collect();
+/// How much of each pixel of a picture of this size the shape `o` shows, 0 to 255.
+pub fn shown_by(o: &Outline, (w, h): (u32, u32), density: f32) -> Vec<u8> {
+    let size = (w as f32, h as f32);
+    let line: Vec<[f32; 2]> =
+        outline::line(&o.points, o.smooth).iter().map(|[x, y]| [x * size.0, y * size.1]).collect();
     let mut b = PathBuilder::new();
     for (i, [x, y]) in line.iter().enumerate() {
         if i == 0 {
@@ -144,19 +145,18 @@ pub fn free_mask(pix: &mut Pixmap, o: &Outline, density: f32) {
     }
     b.close();
     let cover = b.finish().and_then(|path| {
-        Cover::new(bounds(&line), (w, h), o.feather * density, |pix, paint, to| {
-            let paint = Paint { anti_alias: true, ..paint.clone() };
-            pix.fill_path(&path, &paint, FillRule::Winding, to, None)
+        Cover::new(bounds(&line), size, o.feather * density, |pix, paint, to| {
+            pix.fill_path(&path, paint, FillRule::Winding, to, None);
         })
     });
-    shade(pix, |x, y| {
-        let k = cover.as_ref().map_or(0.0, |c| c.at(x, y));
-        if o.invert {
-            1.0 - k
-        } else {
-            k
+    let mut shown = vec![0; w as usize * h as usize];
+    shown.par_chunks_exact_mut(w as usize).enumerate().for_each(|(y, row)| {
+        for (x, out) in row.iter_mut().enumerate() {
+            let k = cover.as_ref().map_or(0.0, |c| c.at(x as f32 + 0.5, y as f32 + 0.5));
+            *out = ((if o.invert { 1.0 - k } else { k }) * 255.0).round() as u8;
         }
     });
+    shown
 }
 
 pub fn mask(pix: &mut Pixmap, m: &Mask) {
