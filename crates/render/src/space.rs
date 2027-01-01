@@ -1,18 +1,29 @@
 //! Pictures that lie at a slant to the camera.
+use crate::gpu::Way;
 use rayon::prelude::*;
 use studio_core::space::NEAREST;
 use studio_core::Plane;
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
-/// Draws a picture on the canvas where `plane` has it. The picture has `density` pixels for each of the
-/// layer's, and the canvas `zoom` for each of the project's.
-pub fn draw(canvas: &mut Pixmap, picture: &Pixmap, paint: &PixmapPaint, plane: &Plane, density: f32, zoom: f32) {
-    let (w, h) = (picture.width() as f32, picture.height() as f32);
-    let size = (canvas.width() as f32, canvas.height() as f32);
-    if plane.is_even() {
+/// How a picture lies on the canvas.
+pub enum Place {
+    /// Moved, scaled and turned.
+    Flat(Transform),
+    /// Seen from a side. The picture has `density` pixels for each of the layer's, and the canvas `zoom` for
+    /// each of the project's.
+    Slanted { plane: Plane, density: f32, zoom: f32 },
+}
+
+impl Place {
+    /// Where `plane` has the picture, or None if that is behind the camera.
+    pub fn of(picture: &Pixmap, plane: Plane, density: f32, zoom: f32) -> Option<Self> {
+        let (w, h) = (picture.width() as f32, picture.height() as f32);
+        if !plane.is_even() {
+            return Some(Self::Slanted { plane, density, zoom });
+        }
         let m = plane.there();
         if m[2][2] <= NEAREST {
-            return;
+            return None;
         }
         let at = |r: usize, c: usize| (m[r][c] / m[2][2]) as f32;
         let own = Transform::from_row(at(0, 0), at(1, 0), at(0, 1), at(1, 1), at(0, 2), at(1, 2));
@@ -20,8 +31,34 @@ pub fn draw(canvas: &mut Pixmap, picture: &Pixmap, paint: &PixmapPaint, plane: &
             .post_scale(1.0 / density, 1.0 / density)
             .post_concat(own)
             .post_scale(zoom, zoom);
-        return super::draw(canvas, picture.as_ref(), paint, transform);
+        Some(Self::Flat(transform))
     }
+
+    /// The way from the canvas to the picture's own pixels, for the graphics card.
+    pub fn back(&self, picture: &Pixmap) -> Option<([[f32; 3]; 3], Way)> {
+        match self {
+            Self::Flat(t) => {
+                let b = t.invert()?;
+                let way = if t.is_translate() { Way::Moved } else { Way::Turned };
+                Some(([[b.sx, b.kx, b.tx], [b.ky, b.sy, b.ty], [0.0, 0.0, 1.0]], way))
+            }
+            Self::Slanted { plane, density, zoom } => {
+                let b = plane.back().map(|r| [r[0] / *zoom as f64, r[1] / *zoom as f64, r[2]]);
+                let (k, half) = (*density as f64, [picture.width() as f64 / 2.0, picture.height() as f64 / 2.0]);
+                let row = |r: usize| [0, 1, 2].map(|c| (b[r][c] * k + b[2][c] * half[r]) as f32);
+                Some(([row(0), row(1), b[2].map(|v| v as f32)], Way::Slanted))
+            }
+        }
+    }
+}
+
+pub fn draw(canvas: &mut Pixmap, picture: &Pixmap, paint: &PixmapPaint, place: &Place) {
+    let (plane, density, zoom) = match place {
+        Place::Flat(transform) => return super::draw(canvas, picture.as_ref(), paint, *transform),
+        Place::Slanted { plane, density, zoom } => (plane, *density, *zoom),
+    };
+    let (w, h) = (picture.width() as f32, picture.height() as f32);
+    let size = (canvas.width() as f32, canvas.height() as f32);
     // The part of the canvas it can reach: all of it if it goes past the camera.
     let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
         .map(|(x, y)| plane.to_canvas([x * w / density, y * h / density]).map(|[x, y]| [x * zoom, y * zoom]));

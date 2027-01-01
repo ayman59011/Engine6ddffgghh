@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::SystemTime;
 use tiny_skia::{IntSize, Pixmap};
@@ -148,6 +149,16 @@ pub(crate) fn look(path: &Path) -> Look {
     look
 }
 
+/// Makes ffmpeg decode on the graphics card. What the card cannot decode, ffmpeg does itself.
+pub(crate) const CARD: [&str; 2] = ["-hwaccel", if cfg!(windows) { "d3d11va" } else { "auto" }];
+
+static ON_CARD: AtomicBool = AtomicBool::new(false);
+
+/// Large videos are decoded on the graphics card from now on, or no longer.
+pub fn read_on_card(yes: bool) {
+    ON_CARD.store(yes, Ordering::Relaxed);
+}
+
 const NO_FRAME: &str = "the video has no frame here";
 
 /// Reads one video's frames in order, restarting only to jump.
@@ -171,8 +182,9 @@ impl Drop for Decoder {
 }
 
 impl Decoder {
-    fn start(path: &Path, fps: u32, frame: u64, size: (u32, u32)) -> Result<Self, String> {
+    fn start(path: &Path, fps: u32, frame: u64, size: (u32, u32), card: bool) -> Result<Self, String> {
         let mut child = tool("ffmpeg")
+            .args(if card { &CARD[..] } else { &[] })
             .args(["-v", "quiet", "-nostdin", "-protocol_whitelist", "file,pipe", "-ss"])
             .arg(format!("{:.4}", frame as f64 / fps as f64))
             .arg("-i")
@@ -248,7 +260,7 @@ fn last_frame(path: &Path, want: u64, fps: u32, size: (u32, u32)) -> Result<u64,
     let near = want.min(frame_number(probe(path)?.duration, fps));
     // The sound can be longer than the picture, so it may take a few steps back.
     for seconds in [1, 5, 30] {
-        let mut decoder = Decoder::start(path, fps, near.saturating_sub(seconds * fps as u64), size)?;
+        let mut decoder = Decoder::start(path, fps, near.saturating_sub(seconds * fps as u64), size, false)?;
         if decoder.read(want).is_ok() {
             return decoder.last.as_ref().map(|l| l.0).ok_or_else(|| NO_FRAME.into());
         }
@@ -375,6 +387,9 @@ impl Media {
         size: (u32, u32),
         backwards: bool,
     ) -> Result<Pixmap, String> {
+        // Small ones are decoded in less time than the card takes to hand them over.
+        let large = self.sizes.get(path).is_some_and(|s| s.0 as u64 * s.1 as u64 >= 3_000_000);
+        let card = large && ON_CARD.load(Ordering::Relaxed);
         if backwards {
             let of = (path.to_path_buf(), fps, size);
             let ready = self
@@ -383,7 +398,7 @@ impl Media {
                 .is_some_and(|(o, first, frames)| *o == of && want >= *first && want < first + frames.len() as u64);
             if !ready {
                 let first = want.saturating_sub(BACKWARDS - 1);
-                let mut decoder = Decoder::start(path, fps, first, size)?;
+                let mut decoder = Decoder::start(path, fps, first, size, card)?;
                 let frames = (first..=want).map(|n| decoder.read(n)).collect::<Result<Vec<_>, _>>()?;
                 self.batches.insert(layer, (of, first, frames));
             }
@@ -399,7 +414,13 @@ impl Media {
         if !reuse {
             // ffmpeg gives nothing when it starts on the very last frame.
             let end = self.ends.get(&(path.to_path_buf(), fps)).map_or(u64::MAX, |e| e.saturating_sub(fps as u64 / 2));
-            self.videos.insert(layer, Decoder::start(path, fps, want.min(end), size)?);
+            let from = want.min(end);
+            let mut decoder = Decoder::start(path, fps, from, size, card)?;
+            if card && decoder.read(from).is_err() {
+                // The card may be the reason.
+                decoder = Decoder::start(path, fps, from, size, false)?;
+            }
+            self.videos.insert(layer, decoder);
         }
         self.videos.get_mut(&layer).ok_or("no decoder")?.read(want)
     }
@@ -417,7 +438,7 @@ pub fn thumbnail(path: &Path, seconds: f32, height: u32) -> Result<Pixmap, Strin
     }
     let size = (scaled(info.width, height as f32 / info.height.max(1) as f32), height);
     let first = frame_number(seconds, 10);
-    Decoder::start(path, 10, first, size)?.read(first)
+    Decoder::start(path, 10, first, size, false)?.read(first)
 }
 
 fn small(picture: &image::DynamicImage, height: u32) -> Result<Pixmap, String> {

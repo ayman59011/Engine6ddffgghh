@@ -58,6 +58,8 @@ pub struct Settings {
     pub no_news: bool,
     /// The newer version whose notice was closed.
     pub old_news: String,
+    /// What draws: `graphics::CARD` or `graphics::PROCESSOR`; empty for the faster one.
+    pub graphics: String,
 }
 
 impl Settings {

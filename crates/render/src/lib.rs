@@ -9,6 +9,7 @@ mod export;
 mod fill;
 mod film;
 pub mod fonts;
+pub mod gpu;
 pub mod lut;
 pub mod media;
 mod numbers;
@@ -19,6 +20,7 @@ mod shapes;
 pub mod sheets;
 mod sizes;
 mod space;
+pub mod speed;
 pub mod steady;
 mod stretch;
 mod style;
@@ -33,6 +35,7 @@ pub use pdf::{export_pdf, export_pictures, sharpness};
 pub use sizes::{export_sizes, resized, Covering};
 
 use rayon::prelude::*;
+use space::Place;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,6 +60,8 @@ pub struct Renderer {
     /// A layer to show with what was rubbed out of it, faintly.
     pub ghost: Option<u64>,
     luts: HashMap<String, Rc<lut::Lut>>,
+    /// Pictures of the last frame that are on the graphics card.
+    sent: Vec<(Rc<Pixmap>, gpu::Sheet)>,
     /// Natural size of each layer in the last frame, before its scale.
     pub sizes: Vec<(u64, (f32, f32))>,
 }
@@ -129,6 +134,7 @@ impl Renderer {
             shapes: HashMap::new(),
             ghost: None,
             luts: HashMap::new(),
+            sent: Vec::new(),
             sizes: Vec::new(),
         }
     }
@@ -141,6 +147,7 @@ impl Renderer {
         let mut canvas = Pixmap::new(size(p.width), size(p.height)).ok_or("canvas is too large")?;
         let [r, g, b, a] = parse_color(&p.background).unwrap_or([0, 0, 0, 255]);
         canvas.fill(Color::from_rgba8(r, g, b, a));
+        let mut all = Vec::new();
         self.sizes.clear();
         self.looks.retain(|id, _| p.layer(*id).is_some());
         self.wiped.retain(|id, _| p.layer(*id).is_some());
@@ -182,7 +189,7 @@ impl Renderer {
                     ..Pose::of(layer, t)
                 };
                 if let Some(plane) = Plane::new(p, layer, &pose, t) {
-                    space::draw(&mut canvas, &source, &paint, &plane, density, zoom);
+                    all.extend(Place::of(&source, plane, density, zoom).map(|place| (source, paint, place)));
                 }
                 continue;
             }
@@ -192,9 +199,41 @@ impl Renderer {
                 .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
                 .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
                 .post_scale(zoom, zoom);
-            draw(&mut canvas, source.as_ref().as_ref(), &paint, transform);
+            all.push((source, paint, Place::Flat(transform)));
+        }
+        if let Some(done) = self.on_card(&canvas, &all) {
+            return Ok(done);
+        }
+        self.sent.clear();
+        for (source, paint, place) in &all {
+            space::draw(&mut canvas, source, paint, place);
         }
         Ok(canvas)
+    }
+
+    /// Lets the graphics card lay the pictures, if there is enough to do for it.
+    fn on_card(&mut self, canvas: &Pixmap, all: &[(Rc<Pixmap>, PixmapPaint, Place)]) -> Option<Pixmap> {
+        let card = gpu::card()?;
+        // Canvas pixels to draw, each turned or scaled one counting once.
+        let whole = (canvas.width() * canvas.height()) as f32;
+        let work = |(source, _, place): &(Rc<Pixmap>, PixmapPaint, Place)| {
+            let own = (source.width() * source.height()) as f32;
+            match place {
+                Place::Flat(t) if t.is_translate() => 0.5 * own.min(whole),
+                Place::Flat(t) => (own * (t.sx * t.sy - t.kx * t.ky).abs()).min(whole),
+                Place::Slanted { .. } => 4.0 * own.min(whole),
+            }
+        };
+        if all.iter().map(work).sum::<f32>() < 4e6 {
+            return None;
+        }
+        let mut laid = Vec::new();
+        for (picture, paint, place) in all {
+            let (back, way) = place.back(picture)?;
+            laid.push(gpu::Laid { picture, opacity: paint.opacity, blend: paint.blend_mode, back, way });
+        }
+        let ground = u32::from_le_bytes(canvas.data()[..4].try_into().ok()?);
+        card.compose((canvas.width(), canvas.height()), ground, &laid, &mut self.sent)
     }
 
     /// The layer's picture with everything but its place on the canvas, its natural size

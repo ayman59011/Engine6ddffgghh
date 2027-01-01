@@ -9,11 +9,11 @@ const MOST: usize = 129;
 
 pub struct Lut {
     /// Steps in each direction.
-    size: usize,
-    low: [f32; 3],
-    high: [f32; 3],
+    pub(crate) size: usize,
+    pub(crate) low: [f32; 3],
+    pub(crate) high: [f32; 3],
     /// Red changes fastest, then green, then blue.
-    table: Vec<[f32; 3]>,
+    pub(crate) table: Vec<[f32; 3]>,
 }
 
 impl Lut {

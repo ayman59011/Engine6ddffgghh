@@ -14,6 +14,7 @@ mod facts;
 mod fetch;
 mod files;
 mod follow;
+mod graphics;
 mod mcp;
 mod news;
 mod pack;
@@ -34,6 +35,7 @@ fn main() {
         Some("mcp") => mcp::serve(args.get(1).map(PathBuf::from)),
         Some("render") => render(&args[1..]),
         Some("pack") => pack(&args[1..]),
+        Some("measure") => graphics::answer(),
         first => {
             report::start();
             let result = app::run(first.map(PathBuf::from));

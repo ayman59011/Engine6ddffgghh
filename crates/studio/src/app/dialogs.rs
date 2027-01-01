@@ -3,8 +3,10 @@ use super::lang::{self, rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, lock, App, Kind, Tools};
+use crate::graphics;
 use eframe::egui::{self, vec2, Align2, Id, Rect, Sense, Ui};
 use std::path::Path;
+use std::time::Duration;
 use studio_render::{film_length, hardware_encoder, Film, Options, Turn};
 
 pub struct State {
@@ -440,6 +442,11 @@ impl App {
     }
 
     fn settings_page(&mut self, ui: &mut Ui) {
+        let tall = (ui.ctx().content_rect().height() - 130.0).max(200.0);
+        egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| self.all_settings(ui));
+    }
+
+    fn all_settings(&mut self, ui: &mut Ui) {
         label(ui, t("لغة التطبيق", "Language"), 13.0, WEAK);
         let mut english = self.settings.english;
         if segmented(ui, &mut english, &[(false, "العربية"), (true, "English")]) {
@@ -453,6 +460,8 @@ impl App {
             hint(ui, t("ffmpeg مثبت ويعمل", "ffmpeg is installed and works"));
         }
         self.tools_notice(ui);
+        ui.add_space(8.0);
+        self.graphics_settings(ui);
         ui.add_space(8.0);
         let version = env!("CARGO_PKG_VERSION");
         label(ui, &format!("Motion Studio {version}"), 15.0, TEXT);
@@ -472,6 +481,56 @@ impl App {
                 "Asks GitHub once a day, and sends nothing about you or your projects",
             ),
         );
+    }
+
+    fn graphics_settings(&mut self, ui: &mut Ui) {
+        label(ui, t("الرسم", "Drawing"), 15.0, TEXT);
+        let ways = [
+            ("", t("تلقائي", "Automatic")),
+            (graphics::CARD, t("كرت الشاشة", "Graphics card")),
+            (graphics::PROCESSOR, t("المعالج", "Processor")),
+        ];
+        let mut way = ways.iter().map(|w| w.0).find(|w| *w == self.settings.graphics).unwrap_or_default();
+        if segmented(ui, &mut way, &ways) {
+            self.settings.graphics = way.into();
+            self.settings.save();
+            graphics::follow(&self.settings);
+        }
+        let (speed, busy) = lock(&self.speed).clone();
+        if let Some(s) = &speed {
+            if s.card.is_empty() {
+                hint(ui, t("لا يوجد كرت شاشة يمكن استخدامه", "There is no graphics card that can be used"));
+            } else {
+                hint(ui, &s.card);
+            }
+            let mut line = |name: &str, (own, card): (f32, Option<f32>)| {
+                let Some(card) = card.filter(|_| own > 0.0) else { return };
+                let text = if rtl() {
+                    format!("{name}: المعالج {own:.0}، الكرت {card:.0}")
+                } else {
+                    format!("{name}: processor {own:.0}, card {card:.0}")
+                };
+                hint(ui, &text);
+            };
+            line(t("المؤثرات والطبقات، مللي ثانية للإطار", "Effects and layers, ms a frame"), s.drawing);
+            line(t("قراءة فيديو 4K", "Reading 4K video"), s.reading);
+            line(t("كتابة MP4", "Writing MP4"), s.writing);
+        }
+        let about = Tip(
+            t("قِس السرعة", "Measure the speed"),
+            t(
+                "يقارن المعالج بكرت الشاشة في ثوانٍ. «تلقائي» يستخدم الأسرع",
+                "Compares the processor with the graphics card in some seconds. Automatic uses the faster one",
+            ),
+            "",
+        );
+        let text = if busy { t("يقيس…", "Measuring…") } else { t("قِس السرعة", "Measure the speed") };
+        ui.add_enabled_ui(!busy, |ui| {
+            let width = ui.available_width();
+            if button(ui, Some(icons::GAUGE), text, false, width, about).clicked() {
+                self.measure_speed(Duration::ZERO, ui.ctx());
+            }
+        });
     }
 
     pub(super) fn set_language(&mut self, english: bool) {

@@ -24,13 +24,13 @@ mod widgets;
 mod work;
 mod worker;
 
-use crate::{current, facts, files, pack, report, rhythm};
+use crate::{current, facts, files, graphics, pack, report, rhythm};
 use eframe::egui;
 use lang::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use studio_core::*;
 use studio_render::{media, sheets};
 
@@ -205,6 +205,10 @@ pub struct App {
     sheets: Option<(PathBuf, usize, usize, usize)>,
     /// A newer version of the app, once it is known.
     news: Arc<Mutex<Option<crate::news::News>>>,
+    /// What the graphics card was measured to be good for, and whether that is being measured.
+    speed: Arc<Mutex<(Option<studio_render::speed::Speed>, bool)>>,
+    /// The user knows that the card failed.
+    card_lost: bool,
     work: Option<work::Job>,
     /// How much shake to take out.
     smooth: u32,
@@ -321,6 +325,8 @@ impl App {
             narration: narration::State::default(),
             sheets: None,
             news: Arc::default(),
+            speed: Arc::new(Mutex::new((graphics::known(), false))),
+            card_lost: false,
             work: None,
             smooth: studio_render::steady::USUAL,
             larger: studio_render::enlarge::Way { by: 2, clean: false },
@@ -330,6 +336,11 @@ impl App {
         };
         app.dialog.suit(app.project.design);
         app.check_tools(&cc.egui_ctx);
+        graphics::follow(&app.settings);
+        if app.settings.graphics.is_empty() && graphics::known().is_none() {
+            // Later, when the program has settled.
+            app.measure_speed(Duration::from_secs(20), &cc.egui_ctx);
+        }
         if !app.settings.no_news {
             app.look_for_news(&cc.egui_ctx);
         }
@@ -353,6 +364,25 @@ impl App {
                 // Kept for the export window.
                 studio_render::hardware_encoder();
             }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Finds out in the background what the graphics card is good for.
+    fn measure_speed(&self, after: Duration, ctx: &egui::Context) {
+        let (speed, ctx) = (self.speed.clone(), ctx.clone());
+        if std::mem::replace(&mut lock(&speed).1, true) {
+            return;
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            let found = graphics::measure().unwrap_or_else(|e| {
+                crate::report::log(&e);
+                Default::default()
+            });
+            // As the settings are now, which may have changed meanwhile.
+            graphics::follow(&current::Settings::load());
+            *lock(&speed) = (Some(found), false);
             ctx.request_repaint();
         });
     }
@@ -1118,6 +1148,14 @@ impl eframe::App for App {
         // Follow edits made through MCP, and a project switched by it.
         if self.draft.is_empty() && self.checked.elapsed().as_millis() >= 300 {
             self.checked = Instant::now();
+            if let Some(why) = studio_render::gpu::trouble().filter(|_| !self.card_lost) {
+                self.card_lost = true;
+                crate::report::log(&format!("graphics card: {why}"));
+                self.note(t(
+                    "توقف كرت الشاشة عن العمل، فأكمل المعالج الرسم",
+                    "The graphics card stopped working, so the processor draws now",
+                ));
+            }
             if let Ok(s) = current::open() {
                 if s.path != self.store.path {
                     self.open(s.path);

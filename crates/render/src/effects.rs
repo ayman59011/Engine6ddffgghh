@@ -1,16 +1,31 @@
+use crate::gpu;
 use crate::lut::Lut;
 use rayon::prelude::*;
 use std::rc::Rc;
 use studio_core::{curve, parse_color, Effect};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
-const MAX_BLUR: f32 = 200.0;
+pub const MAX_BLUR: f32 = 200.0;
 
 /// `density` turns sizes in layer pixels into picture pixels. `seed` moves the film grain.
 /// `luts` are the colour tables of the `Lut` effects, in their order.
 pub fn apply(mut pix: Pixmap, effects: &[Effect], luts: &[Rc<Lut>], density: f32, seed: u64) -> Pixmap {
     let mut luts = luts.iter();
-    for e in effects {
+    let mut rest = effects;
+    while let Some(e) = rest.first() {
+        // What the card knows goes to it in one piece, when that is worth the way there and back.
+        let many = rest.iter().take_while(|e| gpu::knows(e)).count();
+        let heavy = |e: &Effect| matches!(e, Effect::Blur { .. } | Effect::Glow { .. });
+        if pix.width() * pix.height() > 200_000 && (many > 1 || (many == 1 && heavy(e))) {
+            let mut own = luts.clone().cloned();
+            if let Some(done) = gpu::card().and_then(|g| g.effects(&pix, &rest[..many], &mut own, density)) {
+                let used = rest[..many].iter().filter(|e| matches!(e, Effect::Lut { .. })).count();
+                luts = luts.as_slice()[used.min(luts.len())..].iter();
+                (pix, rest) = (done, &rest[many..]);
+                continue;
+            }
+        }
+        rest = &rest[1..];
         match e {
             Effect::Blur { radius } => pix = blur(pix, radius.clamp(0.0, MAX_BLUR) * density),
             Effect::Pixelate { size } => pixelate(&mut pix, (size * density).clamp(1.0, 500.0) as usize),
@@ -26,10 +41,7 @@ pub fn apply(mut pix: Pixmap, effects: &[Effect], luts: &[Rc<Lut>], density: f32
                 }
             }
             Effect::Curves { all, red, green, blue } => {
-                let table = |own: &[[f32; 2]]| -> [f32; 256] {
-                    std::array::from_fn(|i| curve::at(own, curve::at(all, i as f32 / 255.0)).clamp(0.0, 1.0))
-                };
-                curves(&mut pix, &[table(red), table(green), table(blue)]);
+                curves(&mut pix, &[red, green, blue].map(|own| table(all, own)));
             }
             _ => colour(&mut pix, e),
         }
@@ -37,9 +49,14 @@ pub fn apply(mut pix: Pixmap, effects: &[Effect], luts: &[Rc<Lut>], density: f32
     pix
 }
 
+/// What a curve after the one for all colours makes of each step.
+pub fn table(all: &[[f32; 2]], own: &[[f32; 2]]) -> [f32; 256] {
+    std::array::from_fn(|i| curve::at(own, curve::at(all, i as f32 / 255.0)).clamp(0.0, 1.0))
+}
+
 /// Looks up each colour in its own table.
 fn curves(pix: &mut Pixmap, tables: &[[f32; 256]; 3]) {
-    pix.data_mut().par_chunks_exact_mut(4).for_each(|px| {
+    each(pix, |_, px| {
         let alpha = px[3] as f32;
         if alpha == 0.0 {
             return;
@@ -49,7 +66,7 @@ fn curves(pix: &mut Pixmap, tables: &[[f32; 256]; 3]) {
             let at = (*c as f32 * 255.0 / alpha).min(255.0);
             let i = (at as usize).min(254);
             let v = table[i] + (table[i + 1] - table[i]) * (at - i as f32);
-            *c = (v * alpha).round() as u8;
+            *c = nearest(v * alpha);
         }
     });
 }
@@ -63,7 +80,7 @@ fn colour(pix: &mut Pixmap, effect: &Effect) {
         _ => [0.0; 4],
     };
     let (w, h) = (pix.width() as usize, pix.height() as f32);
-    pix.data_mut().par_chunks_exact_mut(4).enumerate().for_each(|(i, px)| {
+    each(pix, |i, px| {
         let mut alpha = px[3] as f32 / 255.0;
         if alpha == 0.0 {
             return;
@@ -123,10 +140,23 @@ fn colour(pix: &mut Pixmap, effect: &Effect) {
             _ => {}
         }
         for i in 0..3 {
-            px[i] = (c[i].clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
+            px[i] = nearest(c[i].clamp(0.0, 1.0) * alpha * 255.0);
         }
-        px[3] = (alpha * 255.0).round() as u8;
+        px[3] = nearest(alpha * 255.0);
     });
+}
+
+/// Gives every pixel with its number to `f`, on all processor cores.
+fn each(pix: &mut Pixmap, f: impl Fn(usize, &mut [u8; 4]) + Sync) {
+    const MANY: usize = 4096;
+    pix.data_mut().par_chunks_mut(MANY * 4).enumerate().for_each(|(n, part)| {
+        part.as_chunks_mut::<4>().0.iter_mut().enumerate().for_each(|(i, px)| f(n * MANY + i, px));
+    });
+}
+
+/// Rounds a number that is not negative, much faster than `round`.
+fn nearest(v: f32) -> u8 {
+    (v + 0.5) as u8
 }
 
 /// Adds the difference between each pixel and its neighbours.
@@ -154,23 +184,24 @@ fn sharpen(pix: &mut Pixmap, amount: f32) {
 /// Blurs the bright parts and adds them back as light.
 fn glow(pix: Pixmap, radius: f32, amount: f32) -> Pixmap {
     let mut light = pix.clone();
-    for px in light.data_mut().chunks_exact_mut(4) {
+    each(&mut light, |_, px| {
         let grey = px[..3].iter().map(|c| *c as f32).sum::<f32>() / 765.0;
         let k = ((grey - 0.35) / 0.4).clamp(0.0, 1.0);
         px.iter_mut().for_each(|c| *c = (*c as f32 * k) as u8);
-    }
+    });
     let light = blur(light, radius);
     let Some(mut out) = Pixmap::new(light.width(), light.height()) else { return pix };
     let inset = ((light.width() - pix.width()) / 2) as i32;
     out.draw_pixmap(inset, inset, pix.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-    for (px, l) in out.data_mut().chunks_exact_mut(4).zip(light.data().chunks_exact(4)) {
-        for c in 0..4 {
-            let (a, b) = (px[c] as f32, l[c] as f32 * amount);
-            px[c] = (a + b.min(255.0) * (1.0 - a / 255.0)).round().min(255.0) as u8;
+    let light = light.data().as_chunks::<4>().0;
+    each(&mut out, |i, px| {
+        for (c, l) in px.iter_mut().zip(light[i]) {
+            let (a, b) = (*c as f32, l as f32 * amount);
+            *c = nearest(a + b.min(255.0) * (1.0 - a / 255.0));
         }
         let alpha = px[3];
         px[..3].iter_mut().for_each(|c| *c = (*c).min(alpha));
-    }
+    });
     out
 }
 
@@ -211,11 +242,11 @@ fn grain(pix: &mut Pixmap, amount: f32, seed: u64) {
 fn pixelate(pix: &mut Pixmap, block: usize) {
     let (w, h) = (pix.width() as usize, pix.height() as usize);
     let source = pix.data().to_vec();
-    for (i, px) in pix.data_mut().chunks_exact_mut(4).enumerate() {
+    each(pix, |i, px| {
         let middle = |v: usize, max: usize| (v / block * block + block / 2).min(max - 1);
         let at = (middle(i / w, h) * w + middle(i % w, w)) * 4;
         px.copy_from_slice(&source[at..at + 4]);
-    }
+    });
 }
 
 /// Keeps the people that `mask` shows in white. What is behind them goes, or is blurred.
@@ -272,14 +303,21 @@ pub fn blur(pix: Pixmap, radius: f32) -> Pixmap {
 /// Box-blurs each row of `src` (w by h) and writes the result transposed into `dst`.
 fn pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: i64) {
     let n = (2 * r + 1) as u32;
+    // Multiplying is faster than dividing, and as exact for sums this small.
+    let share = (1u64 << 32).div_ceil(n as u64);
+    let r = r as usize;
     let mut rows = vec![0; src.len()];
     rows.par_chunks_mut(w * 4).zip(src.par_chunks(w * 4)).for_each(|(out, row)| {
-        let at = |x: i64, c: usize| if x < 0 || x >= w as i64 { 0 } else { row[x as usize * 4 + c] as u32 };
-        let mut sum: [u32; 4] = std::array::from_fn(|c| (-r..=r).map(|x| at(x, c)).sum());
-        for x in 0..w {
-            for (c, sum) in sum.iter_mut().enumerate() {
-                out[x * 4 + c] = ((*sum + n / 2) / n) as u8;
-                *sum = *sum + at(x as i64 + r + 1, c) - at(x as i64 - r, c);
+        let row = row.as_chunks::<4>().0;
+        let mut sum = [n / 2; 4];
+        row.iter().take(r + 1).for_each(|px| (0..4).for_each(|c| sum[c] += px[c] as u32));
+        for (x, out) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *out = sum.map(|s| ((s as u64 * share) >> 32) as u8);
+            if let Some(px) = row.get(x + r + 1) {
+                (0..4).for_each(|c| sum[c] += px[c] as u32);
+            }
+            if x >= r {
+                (0..4).for_each(|c| sum[c] -= row[x - r][c] as u32);
             }
         }
     });
