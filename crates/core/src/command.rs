@@ -179,6 +179,12 @@ pub enum Command {
         path: String,
         skipped: f32,
     },
+    /// Changes how a person is cut out, or puts the background back with null.
+    /// The grey file itself is made by the cut_out_people tool.
+    SetCutout {
+        id: u64,
+        cutout: Option<Cutout>,
+    },
     /// Keeps only these parts of a layer, as [start, end] in project seconds, and closes the gaps.
     KeepRanges {
         id: u64,
@@ -497,6 +503,13 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             (l.start, l.end) = (s, e);
             if let Some(c) = content {
+                let file = |c: &Content| match c {
+                    Content::Image { path } | Content::Video { path, .. } => Some(path.clone()),
+                    _ => None,
+                };
+                if file(&c) != file(&l.content) {
+                    l.cutout = None;
+                }
                 l.content = c;
             }
             if let Some(n) = name {
@@ -725,6 +738,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             sound.content = Content::Audio { path, offset, volume };
             (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
             sound.effects.clear();
+            sound.cutout = None;
             p.layers[i].muted = true;
             // Below everything, as sound rows usually are.
             p.layers.insert(0, sound);
@@ -745,7 +759,23 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             *offset = (*offset - skipped).max(0.0);
             l.pace.iter_mut().for_each(|p| p.at -= skipped);
             l.freeze = l.freeze.map(|f| (f - skipped).max(0.0));
+            // It belongs to the old file.
+            l.cutout = None;
             add_media(p, path);
+        }
+        Command::SetCutout { id, cutout } => {
+            let i = index_of(p, id)?;
+            if let Some(c) = &cutout {
+                if !matches!(p.layers[i].content, Content::Video { .. } | Content::Image { .. }) {
+                    return Err("people are cut out of pictures and videos only".into());
+                }
+                if c.path.is_empty() || !(0.0..=100.0).contains(&c.blur) || !(-1.0..=1.0).contains(&c.edge) {
+                    return Err("a cut-out needs its file, a blur of 0 to 100 and an edge of -1 to 1".into());
+                }
+                finite(c.from, "from")?;
+                finite(c.to, "to")?;
+            }
+            p.layers[i].cutout = cutout;
         }
         Command::KeepRanges { id, mut ranges } => {
             let layer = p.layers[index_of(p, id)?].clone();

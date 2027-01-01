@@ -17,7 +17,18 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     names.sort();
     assert_eq!(
         names,
-        ["edit", "export", "get_project", "new_project", "preview", "redo", "remove_silences", "steady", "undo"]
+        [
+            "cut_out_people",
+            "edit",
+            "export",
+            "get_project",
+            "new_project",
+            "preview",
+            "redo",
+            "remove_silences",
+            "steady",
+            "undo"
+        ]
     );
 
     let call = |name: &'static str, args: Value| {

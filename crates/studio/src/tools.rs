@@ -85,6 +85,15 @@ struct Steady {
     smooth: u32,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct People {
+    /// A video or picture layer.
+    id: u64,
+    /// 0 takes the background out, so that the layers below show; more keeps it, blurred by this much (up to 100).
+    #[serde(default)]
+    blur: f32,
+}
+
 fn usual() -> u32 {
     steady::USUAL
 }
@@ -118,6 +127,11 @@ pub fn list(outside: bool) -> Vec<Tool> {
         tool::<Preview>("preview", "See the frame at a moment as a picture."),
         tool::<Silences>("remove_silences", "Cut the silent parts out of a clip with speech and close the gaps."),
         tool::<Steady>("steady", "Take the shake of a hand-held camera out of a video clip. Takes a while."),
+        tool::<People>(
+            "cut_out_people",
+            "Take out or blur what is behind the people in a video or picture layer, without a green screen. \
+             Takes a while: several times the length of a video. Steady a shaky video first.",
+        ),
         tool::<Export>("export", "Export the project to MP4 (with sound), GIF, PNG, MP3 or WAV."),
     ];
     if speech::OFFERED {
@@ -190,15 +204,20 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             store.edit(commands)?;
             text(json!({ "removed_seconds": gone }))
         }
-        "steady" => {
-            let args: Steady = read(args)?;
-            let kind = edited::Kind::Steady(args.smooth.clamp(1, 200));
+        "steady" | "cut_out_people" => {
+            let (id, kind) = if name == "steady" {
+                let args: Steady = read(args)?;
+                (args.id, edited::Kind::Steady(args.smooth.clamp(1, 200)))
+            } else {
+                let args: People = read(args)?;
+                (args.id, edited::Kind::People(args.blur.clamp(0.0, 100.0)))
+            };
             let go_on = &mut |_| !stop.load(Ordering::Relaxed);
-            let made = edited::make(&store.load()?, store.dir(), args.id, kind, go_on)?;
+            let made = edited::make(&store.load()?, store.dir(), id, kind, go_on)?;
             let p = store.load()?;
-            let command = p.layer(args.id).and_then(|l| made.replace(l, store.dir()));
+            let command = p.layer(id).and_then(|l| made.replace(l, store.dir()));
             store.edit(vec![command.ok_or("the clip changed meanwhile and was left as it is")?])?;
-            text(json!({ "steadied": args.id }))
+            text(json!({ "done": id }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

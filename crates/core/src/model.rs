@@ -101,6 +101,8 @@ pub struct Layer {
     pub text_style: TextStyle,
     pub gradient: Option<Gradient>,
     pub mask: Option<Mask>,
+    /// Where the people are in a picture or video, to take out what is behind them.
+    pub cutout: Option<Cutout>,
     pub transition_in: Option<Transition>,
     pub transition_out: Option<Transition>,
     pub motion: Option<Motion>,
@@ -141,6 +143,7 @@ impl Default for Layer {
             text_style: TextStyle::default(),
             gradient: None,
             mask: None,
+            cutout: None,
             transition_in: None,
             transition_out: None,
             motion: None,
@@ -418,6 +421,23 @@ impl Layer {
             Prop::Volume => &mut self.volume,
         }
     }
+}
+
+/// The people of a picture or video, from a grey file that is white where they are.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Cutout {
+    pub path: String,
+    /// The seconds of the layer's file that the grey file covers.
+    #[serde(default)]
+    pub from: f32,
+    #[serde(default)]
+    pub to: f32,
+    /// 0 takes the background out; more keeps it and blurs it by this many pixels, up to 100.
+    #[serde(default)]
+    pub blur: f32,
+    /// -1 to 1: cuts closer to the person, or leaves more around.
+    #[serde(default)]
+    pub edge: f32,
 }
 
 /// What a layer shows. File paths are relative to the project's folder, or absolute.

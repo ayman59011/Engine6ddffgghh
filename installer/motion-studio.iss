@@ -35,6 +35,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\motion-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\assets\*LICENSE*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\assets\OFL*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Motion Studio"; Filename: "{app}\motion-studio.exe"

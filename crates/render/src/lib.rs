@@ -1,5 +1,6 @@
 //! Turns a project into pixels: one frame for the preview, all of them for export.
 pub mod audio;
+pub mod cutout;
 mod effects;
 mod export;
 pub mod fonts;
@@ -45,6 +46,7 @@ struct Key {
     content: Content,
     crop: Crop,
     mask: Option<Mask>,
+    cutout: Option<Cutout>,
     effects: Vec<Effect>,
     style: Style,
     text_style: TextStyle,
@@ -64,6 +66,7 @@ impl Key {
             == (o.crop, o.mask, o.density, o.frame, o.shown, o.modified)
             && self.effects == o.effects
             && self.style == o.style
+            && self.cutout == o.cutout
             && self.text_style == o.text_style
             && self.gradient == o.gradient
     }
@@ -152,6 +155,7 @@ impl Renderer {
             content: Content::Audio { path: String::new(), offset: 0.0, volume: 0.0 },
             crop: layer.crop,
             mask: layer.mask,
+            cutout: layer.cutout.clone(),
             effects: layer.effects.clone(),
             style: layer.style.clone(),
             text_style: layer.text_style.clone(),
@@ -193,7 +197,16 @@ impl Renderer {
         }
         key.content = layer.content.clone();
 
-        let Some(picture) = self.source(layer, &key, p.fps)? else { return Ok(None) };
+        let Some(mut picture) = self.source(layer, &key, p.fps)? else { return Ok(None) };
+        if let Some(c) = &layer.cutout {
+            let want = layer.source_time(t).map(|at| {
+                let last = media::frame_number((c.to - c.from - 1.0 / cutout::FPS as f32).max(0.0), p.fps);
+                media::frame_number((at - c.from).max(0.0), p.fps).min(last)
+            });
+            let size = (picture.width(), picture.height());
+            let mask = self.media.cutout(layer.id, &resolve(&self.base, &c.path), want, p.fps, size, layer.reverse)?;
+            effects::cut_out(&mut picture, &mask, c.blur * key.density, c.edge);
+        }
         let natural = (picture.width() as f32 / key.density, picture.height() as f32 / key.density);
         let mut picture = crop(picture, layer.crop);
         let natural = if layer.crop == Crop::default() {

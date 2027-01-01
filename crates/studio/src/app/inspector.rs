@@ -27,6 +27,9 @@ pub fn text_field(id: u64) -> Id {
     Id::unique(("layer text", id))
 }
 
+/// Blur behind people, to start with.
+const BLUR: f32 = 24.0;
+
 impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
         egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
@@ -481,6 +484,15 @@ impl App {
             use studio_render::steady::{LIGHT, STRONG, USUAL};
             let levels = [(LIGHT, t("خفيف", "Light")), (USUAL, t("متوسط", "Medium")), (STRONG, t("قوي", "Strong"))];
             segmented(ui, &mut self.smooth, &levels);
+            if l.cutout.is_some() {
+                hint(
+                    ui,
+                    t(
+                        "يعيد خلفية الأشخاص، فأزلها مجددًا بعده",
+                        "Brings back what is behind people: take it out again after",
+                    ),
+                );
+            }
             let free = self.work.is_none();
             ui.add_enabled_ui(free, |ui| {
                 let about = Tip(
@@ -494,6 +506,74 @@ impl App {
                     self.start_work(l.id, edited::Kind::Steady(self.smooth), name, ui.ctx().clone());
                 }
             });
+        });
+    }
+
+    /// What is behind the people in a picture or video: taken out, or blurred.
+    fn people(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("خلفية الأشخاص", "Behind people"), true, |ui| {
+            let Some(before) = &l.cutout else {
+                hint(
+                    ui,
+                    t(
+                        "يتعرّف على الأشخاص على جهازك، بلا شاشة خضراء ولا إنترنت. الفيديو يأخذ عدة أضعاف مدته",
+                        "Finds the people on this computer, without a green screen or internet. A video takes several times its length",
+                    ),
+                );
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    let width = ui.available_width();
+                    let out = Tip(
+                        t("إزالة الخلفية", "Remove background"),
+                        t(
+                            "يبقى الأشخاص ويظهر خلفهم ما تحت المقطع",
+                            "Keeps the people and shows the layers below behind them",
+                        ),
+                        "",
+                    );
+                    let soft = Tip(
+                        t("تمويه الخلفية", "Blur background"),
+                        t("يبقى الأشخاص واضحين وما خلفهم ضبابيًا", "Keeps the people sharp and blurs the rest"),
+                        "",
+                    );
+                    let mut blur = None;
+                    if button(ui, Some(icons::USER), out.0, false, width, out).clicked() {
+                        blur = Some(0.0);
+                    }
+                    if button(ui, Some(icons::EFFECTS), soft.0, false, width, soft).clicked() {
+                        blur = Some(BLUR);
+                    }
+                    if let Some(blur) = blur {
+                        let name = t("يقصّ الأشخاص", "Cutting out people");
+                        self.start_work(l.id, edited::Kind::People(blur), name, ui.ctx().clone());
+                    }
+                });
+                return;
+            };
+            let mut c = before.clone();
+            let mut soft = c.blur >= 2.0;
+            let ways = [(false, t("بلا خلفية", "No background")), (true, t("خلفية مموّهة", "Blurred"))];
+            if segmented(ui, &mut soft, &ways) {
+                c.blur = if soft { BLUR } else { 0.0 };
+            }
+            if soft {
+                number(ui, t("التمويه", "Blur"), &mut c.blur, 2.0..=100.0, BLUR, "");
+            }
+            let mut edge = c.edge * 100.0;
+            if number(ui, t("الحافة", "Edge"), &mut edge, -100.0..=100.0, 0.0, "") {
+                c.edge = edge / 100.0;
+            }
+            if c != *before {
+                self.change(Command::SetCutout { id: l.id, cutout: Some(c) });
+            }
+            let back = Tip(
+                t("إرجاع الخلفية", "Put the background back"),
+                t("يعيد المقطع كما كان", "Shows the whole clip again"),
+                "",
+            );
+            let width = ui.available_width();
+            if button(ui, Some(icons::RESET), back.0, false, width, back).clicked() {
+                self.change(Command::SetCutout { id: l.id, cutout: None });
+            }
         });
     }
 
@@ -767,6 +847,9 @@ impl App {
     }
 
     fn shape(&mut self, ui: &mut Ui, l: &Layer) {
+        if matches!(l.content, Content::Video { .. } | Content::Image { .. }) {
+            self.people(ui, l);
+        }
         section(ui, t("قص الأطراف", "Crop"), true, |ui| {
             let mut c = [l.crop.left, l.crop.right, l.crop.top, l.crop.bottom].map(|v| v * 100.0);
             let names =

@@ -172,6 +172,9 @@ pub fn frame_number(seconds: f32, fps: u32) -> u64 {
     (seconds as f64 * fps as f64 + 1e-3).floor() as u64
 }
 
+/// Marks the decoder of a layer's cut-out, next to that of its video.
+const CUTOUT: u64 = 1 << 63;
+
 /// Frames read together when a video plays backwards.
 const BACKWARDS: u64 = 12;
 
@@ -193,8 +196,8 @@ fn scaled(v: u32, density: f32) -> u32 {
 impl Media {
     /// Closes the decoders of other layers.
     pub fn keep(&mut self, wanted: impl Fn(u64) -> bool) {
-        self.videos.retain(|id, _| wanted(*id));
-        self.batches.retain(|id, _| wanted(*id));
+        self.videos.retain(|id, _| wanted(*id & !CUTOUT));
+        self.batches.retain(|id, _| wanted(*id & !CUTOUT));
     }
 
     /// The picture at `density` times its size.
@@ -242,6 +245,39 @@ impl Media {
             }
         };
         let size = (scaled(w, density), scaled(h, density));
+        self.frame(layer, path, want, fps, size, backwards)
+    }
+
+    /// The cut-out that goes with a picture or a frame of this size.
+    pub fn cutout(
+        &mut self,
+        layer: u64,
+        path: &Path,
+        want: Option<u64>,
+        fps: u32,
+        size: (u32, u32),
+        backwards: bool,
+    ) -> Result<Pixmap, String> {
+        let Some(want) = want else {
+            let small = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_luma8();
+            let full = image::imageops::resize(&small, size.0, size.1, image::imageops::FilterType::Triangle);
+            return premultiply(full.iter().flat_map(|v| [*v, *v, *v, 255]).collect(), size.0, size.1);
+        };
+        if !path.is_file() {
+            return Err(format!("file not found: {}", path.display()));
+        }
+        self.frame(layer | CUTOUT, path, want, fps, size, backwards)
+    }
+
+    fn frame(
+        &mut self,
+        layer: u64,
+        path: &Path,
+        want: u64,
+        fps: u32,
+        size: (u32, u32),
+        backwards: bool,
+    ) -> Result<Pixmap, String> {
         if backwards {
             let of = (path.to_path_buf(), fps, size);
             let ready = self

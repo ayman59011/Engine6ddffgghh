@@ -186,6 +186,36 @@ fn pixelate(pix: &mut Pixmap, block: usize) {
     }
 }
 
+/// Keeps the people that `mask` shows in white. What is behind them goes, or is blurred.
+pub fn cut_out(pix: &mut Pixmap, mask: &Pixmap, blurred: f32, edge: f32) {
+    let behind = (blurred >= 2.0).then(|| blur(pix.clone(), blurred));
+    let pad = behind.as_ref().map_or(0, |b| (b.width() - pix.width()) as usize / 2);
+    let row = pix.width() as usize * 4;
+    let edge = edge.clamp(-1.0, 1.0) * 0.8;
+    let share: Vec<u32> = (0..256)
+        .map(|v| {
+            let v = v as f32 / 255.0;
+            let v = if edge < 0.0 { (v + edge) / (1.0 + edge) } else { v / (1.0 - edge) };
+            (v.clamp(0.0, 1.0) * 255.0).round() as u32
+        })
+        .collect();
+    pix.data_mut().par_chunks_mut(row).zip(mask.data().par_chunks(row)).enumerate().for_each(|(y, (line, mask))| {
+        for (x, (px, m)) in line.as_chunks_mut::<4>().0.iter_mut().zip(mask.as_chunks::<4>().0).enumerate() {
+            let m = share[m[0] as usize];
+            let back = behind.as_ref().map_or([0; 4], |b| {
+                let at = ((y + pad) * b.width() as usize + x + pad) * 4;
+                let b = &b.data()[at..at + 4];
+                // At the sides the blur mixed in emptiness; this takes it out again.
+                let (full, have) = (px[3] as u32, b[3].max(1) as u32);
+                [0, 1, 2, 3].map(|c| (b[c] as u32 * full / have).min(full))
+            });
+            for c in 0..4 {
+                px[c] = ((px[c] as u32 * m + back[c] * (255 - m) + 127) / 255) as u8;
+            }
+        }
+    });
+}
+
 /// Three box blurs, close to a Gaussian. The picture grows so the edges can spread.
 fn blur(pix: Pixmap, radius: f32) -> Pixmap {
     let r = (radius / 2.0).round() as i64;

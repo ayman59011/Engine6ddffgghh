@@ -213,6 +213,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }
         | Command::SetMask { id, .. }
+        | Command::SetCutout { id, cutout: Some(_) }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
         Command::SetCanvas { .. } => Some(format!("{kind:?}")),
         _ => None,
