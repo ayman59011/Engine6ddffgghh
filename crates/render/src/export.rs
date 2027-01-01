@@ -181,7 +181,7 @@ pub(crate) fn encode(
     let sound = sound(&mut command)?;
     command.args(["-map", "0:v"]);
     if let Some(graph) = sound {
-        command.args(["-filter_complex", &graph, "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"]);
+        command.args(["-filter_complex", &graph, "-map", "[mix]"]).args(media::AAC);
     }
     command
         // H.264 needs even sides.

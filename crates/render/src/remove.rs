@@ -600,7 +600,8 @@ pub(crate) fn write_frames(
         .args(["-ss", &clip.from.to_string(), "-t", &clip.length.to_string(), "-i"])
         .arg(media::input(clip.file))
         .args(["-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "fast", "-crf", "17"])
-        .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+        .args(["-pix_fmt", "yuv420p"])
+        .args(media::AAC);
     for (name, value) in look.colors {
         c.args([name, &value]);
     }

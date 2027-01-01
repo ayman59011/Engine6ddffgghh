@@ -24,6 +24,10 @@ pub fn tool(name: &str) -> Command {
     command
 }
 
+/// The sound of an MP4. The way of coding is named because the one that ffmpeg 9 prefers never ends when a
+/// tone follows silence.
+pub(crate) const AAC: [&str; 6] = ["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"];
+
 /// Deletes an unfinished file. Windows can hold it for a moment after ffmpeg was stopped.
 pub(crate) fn discard(file: &Path) {
     for _ in 0..40 {

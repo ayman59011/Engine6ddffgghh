@@ -64,9 +64,11 @@ pub fn steady(
         );
         let target = media::input(&part);
         let mut output: Vec<&std::ffi::OsStr> =
-            ["-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]
+            ["-c:v", "libx264", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p"]
+                .into_iter()
+                .chain(media::AAC)
                 .map(std::ffi::OsStr::new)
-                .to_vec();
+                .collect();
         output.push(&target);
         half(pass(&fix, &output), 0.5)?;
         std::fs::rename(&part, &out).map_err(text)
