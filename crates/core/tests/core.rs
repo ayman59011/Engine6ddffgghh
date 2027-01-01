@@ -397,3 +397,19 @@ fn the_camera_is_checked_and_follows_the_canvas() {
     apply(&mut p, Command::SetCamera { camera: None }).unwrap();
     assert!(p.camera.is_none());
 }
+
+#[test]
+fn another_version_of_a_picture_keeps_what_was_done_to_it() {
+    let mut p = Project::default();
+    let content = Content::Image { path: "a.png".into() };
+    let id =
+        apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } }).unwrap().unwrap();
+    let wipe = Wipe { points: vec![[0.1, 0.1], [0.2, 0.2]], width: 0.1, soft: 0.0, restore: false };
+    apply(&mut p, Command::SetErased { id, erased: vec![wipe] }).unwrap();
+    apply(&mut p, Command::Relink { id, path: "edited/a.png".into(), skipped: 0.0 }).unwrap();
+    assert_eq!(p.layers[0].content, Content::Image { path: "edited/a.png".into() });
+    assert!(p.layers[0].erased.len() == 1 && p.media.contains(&"edited/a.png".to_string()));
+    let text = Command::AddLayer { layer: LayerSpec::default() };
+    let id = apply(&mut p, text).unwrap().unwrap();
+    assert!(apply(&mut p, Command::Relink { id, path: "b.png".into(), skipped: 0.0 }).is_err());
+}

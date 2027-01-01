@@ -148,6 +148,18 @@ struct Track {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Without {
+    /// A picture or video layer.
+    id: u64,
+    /// For a video: a moment when the whole thing is seen, in seconds on the project timeline.
+    #[serde(default)]
+    t: f32,
+    /// 3 to 200 points of a line around the thing and its shadow, as [x, y] in fractions of the whole picture
+    /// before any crop. A little too wide is better than too close. Use preview to find it.
+    points: Vec<[f32; 2]>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct New {
     /// Letters, digits, spaces, '-' and '_'.
     name: String,
@@ -189,6 +201,12 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "track",
             "Follow something that moves in a video clip, and make a text, picture, shape or the clip's free mask \
              go along with it, as keyframes. Stops where the thing is lost, and says when.",
+        ),
+        tool::<Without>(
+            "remove_object",
+            "Remove something from a picture or video clip and fill its place. In a video the camera must stand \
+             still; the thing may move. Suits plain backgrounds such as sky, walls and grass. Takes a while for \
+             a video. Check the result with preview, and undo it if it left traces.",
         ),
         tool::<Export>(
             "export",
@@ -277,10 +295,21 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             store.edit(vec![command])?;
             text(json!({ "clips_on_a_beat": met }))
         }
-        "steady" | "cut_out_people" => {
+        "steady" | "cut_out_people" | "remove_object" => {
             let (id, kind) = if name == "steady" {
                 let args: Steady = read(args)?;
                 (args.id, edited::Kind::Steady(args.smooth.clamp(1, 200)))
+            } else if name == "remove_object" {
+                let args: Without = read(args)?;
+                let fine = |v: &f32| (-1.0..=2.0).contains(v);
+                if !(3..=200).contains(&args.points.len()) || !args.points.iter().flatten().all(fine) {
+                    return Err("give 3 to 200 points, as fractions of the picture".into());
+                }
+                let p = store.load()?;
+                let l = p.layer(args.id).ok_or_else(|| format!("no layer {}", args.id))?;
+                let t = if matches!(l.content, Content::Image { .. }) { l.start } else { args.t };
+                let mark = studio_render::remove::Mark { loops: vec![args.points], strokes: Vec::new() };
+                (args.id, edited::Kind::Without(mark, t))
             } else {
                 let args: People = read(args)?;
                 (args.id, edited::Kind::People(args.blur.clamp(0.0, 100.0)))

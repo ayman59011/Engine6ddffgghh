@@ -218,8 +218,8 @@ pub enum Command {
     DetachAudio {
         id: u64,
     },
-    /// Shows another file in place of a video or sound: the same recording after some work on it.
-    /// `skipped` is how many seconds of the old file are missing at the start of the new one.
+    /// Shows another file in place of a picture, video or sound: the same one after some work on it.
+    /// `skipped` is how many seconds of the old file are missing at the start of the new one, 0 for a picture.
     Relink {
         id: u64,
         path: String,
@@ -898,15 +898,21 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             finite(skipped, "skipped")?;
             let i = index_of(p, id)?;
             let l = &mut p.layers[i];
-            let (Content::Video { path: old, offset, .. } | Content::Audio { path: old, offset, .. }) = &mut l.content
-            else {
-                return Err("only video and audio have another version".into());
-            };
             if path.is_empty() {
                 return Err("name a file".into());
             }
-            old.clone_from(&path);
-            *offset = (*offset - skipped).max(0.0);
+            match &mut l.content {
+                Content::Video { path: old, offset, .. } | Content::Audio { path: old, offset, .. } => {
+                    old.clone_from(&path);
+                    *offset = (*offset - skipped).max(0.0);
+                }
+                Content::Image { path: old } => {
+                    old.clone_from(&path);
+                    add_media(p, path);
+                    return Ok(None);
+                }
+                _ => return Err("only pictures, video and audio have another version".into()),
+            }
             l.pace.iter_mut().for_each(|p| p.at -= skipped);
             l.freeze = l.freeze.map(|f| (f - skipped).max(0.0));
             // It belongs to the old file.

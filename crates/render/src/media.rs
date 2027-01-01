@@ -110,6 +110,44 @@ pub fn probe(path: &Path) -> Result<Info, String> {
     Ok(info)
 }
 
+/// What a new version of a video needs to look like the old one.
+pub(crate) struct Look {
+    /// Frames a second, as ffmpeg writes it, and as a number.
+    pub rate: String,
+    pub fps: f32,
+    /// Options that say how its colours are meant.
+    pub colors: Vec<(&'static str, String)>,
+}
+
+pub(crate) fn look(path: &Path) -> Look {
+    let usual = || Look { rate: "30".into(), fps: 30.0, colors: Vec::new() };
+    let wish = "stream=avg_frame_rate,color_space,color_primaries,color_transfer";
+    let out = tool("ffprobe")
+        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "V:0"])
+        .args(["-show_entries", wish, "-of", "json"])
+        .arg(input(path))
+        .output();
+    let json: Option<serde_json::Value> = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok());
+    let Some(json) = json else { return usual() };
+    let stream = &json["streams"][0];
+    let word = |name: &str| stream[name].as_str().unwrap_or_default().to_string();
+    let rate = word("avg_frame_rate");
+    let fps = rate.split_once('/').and_then(|(a, b)| Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok()?));
+    let mut look = usual();
+    if let Some(fps) = fps.filter(|f| (1.0..=120.0).contains(f)) {
+        (look.rate, look.fps) = (rate, fps);
+    }
+    let options =
+        [("-colorspace", "color_space"), ("-color_primaries", "color_primaries"), ("-color_trc", "color_transfer")];
+    for (option, name) in options {
+        let value = word(name);
+        if !value.is_empty() && value != "unknown" && value != "reserved" {
+            look.colors.push((option, value));
+        }
+    }
+    look
+}
+
 const NO_FRAME: &str = "the video has no frame here";
 
 /// Reads one video's frames in order, restarting only to jump.

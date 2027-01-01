@@ -1088,6 +1088,9 @@ impl App {
         }
         section(ui, t("قناع حر", "Free mask"), true, |ui| self.free_mask(ui, l));
         section(ui, t("الممحاة", "Eraser"), true, |ui| self.eraser(ui, l));
+        if matches!(l.content, Content::Image { .. } | Content::Video { .. }) {
+            section(ui, t("حذف عنصر", "Remove something"), true, |ui| self.removing(ui, l));
+        }
         section(ui, t("قص الأطراف", "Crop"), true, |ui| {
             let mut c = [l.crop.left, l.crop.right, l.crop.top, l.crop.bottom].map(|v| v * 100.0);
             let names =

@@ -1,14 +1,17 @@
 //! New versions of a clip's file, kept in the `edited` folder beside the project.
 use std::path::{Path, PathBuf};
 use studio_core::{Command, Content, Cutout, Layer, Project};
+use studio_render::remove::{self, Mark};
 use studio_render::{cutout, media, steady};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     /// Without the shake, smoothed this much.
     Steady(u32),
     /// Where its people are, to take out what is behind them, or to blur it this much.
     People(f32),
+    /// Without the thing that is marked as it is at this second of the project.
+    Without(Mark, f32),
 }
 
 /// A finished file with seconds `from` to `to` of `of`.
@@ -47,14 +50,14 @@ impl Made {
             return None;
         }
         let path = self.path.strip_prefix(base).unwrap_or(&self.path).to_string_lossy().into_owned();
-        Some(match self.kind {
-            Kind::Steady(_) => Command::Relink { id: l.id, path, skipped: self.from },
+        Some(match &self.kind {
+            Kind::Steady(_) | Kind::Without(..) => Command::Relink { id: l.id, path, skipped: self.from },
             Kind::People(blur) => {
                 let cutout = Cutout {
                     path,
                     from: self.from,
                     to: self.to,
-                    blur,
+                    blur: *blur,
                     edge: l.cutout.as_ref().map_or(0.0, |c| c.edge),
                 };
                 Command::SetCutout { id: l.id, cutout: Some(cutout) }
@@ -68,7 +71,10 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
     let l = p.layer(id).ok_or_else(|| format!("no layer {id}"))?;
     let (path, picture) = match &l.content {
         Content::Video { path, .. } => (path, false),
-        Content::Image { path } if matches!(kind, Kind::People(_)) => (path, true),
+        Content::Image { path } if !matches!(kind, Kind::Steady(_)) => (path, true),
+        _ if !matches!(kind, Kind::Steady(_)) => {
+            return Err("only a picture or video can be worked on like this".into())
+        }
         _ => return Err("only a video can be worked on like this".into()),
     };
     let of = base.join(path);
@@ -87,14 +93,21 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
     }
     let folder = base.join("edited");
     let stem = of.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let (word, kind_of_file) = match kind {
+    let (word, kind_of_file) = match &kind {
         Kind::Steady(_) => ("steady", "mp4"),
         Kind::People(_) => ("people", if picture { "png" } else { "mp4" }),
+        Kind::Without(..) => ("without", if picture { "png" } else { "mp4" }),
     };
     let name = |n: u32| folder.join(format!("{stem} {word} {n}.{kind_of_file}"));
     let out = (1..).map(name).find(|p| !p.exists()).ok_or("no free name")?;
-    match kind {
-        Kind::Steady(smooth) => steady::steady(&of, from, to, smooth, &out, tell)?,
+    match &kind {
+        Kind::Steady(smooth) => steady::steady(&of, from, to, *smooth, &out, tell)?,
+        Kind::Without(mark, _) if picture => remove::picture(&of, mark, &out, tell)?,
+        Kind::Without(mark, time) => {
+            let at = l.source_time(*time).filter(|_| *time >= l.start && *time < l.end);
+            let at = at.ok_or("the marked moment must be inside the clip")?.min(length);
+            remove::video(&of, (from, to), at, mark, &out, tell)?;
+        }
         Kind::People(_) if picture => cutout::picture(&of, &out)?,
         Kind::People(_) => cutout::video(&of, from, to, &out, tell)?,
     }

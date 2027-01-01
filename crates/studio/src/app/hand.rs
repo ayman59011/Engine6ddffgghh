@@ -6,6 +6,7 @@ use super::widgets::*;
 use super::{icons, App};
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Key, Modifiers, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
 use studio_core::*;
+use studio_render::remove::Mark;
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum Tool {
@@ -22,6 +23,9 @@ pub enum Tool {
     Restore,
     /// A box around something in a video, to follow it.
     Target,
+    /// A brush over something to remove, or a line around it.
+    Sweep,
+    Around,
 }
 
 pub struct State {
@@ -41,6 +45,9 @@ pub struct State {
     /// What goes along: a layer, or the free mask of the clip. The likeliest until one is chosen.
     follower: Option<Option<u64>>,
     with_size: bool,
+    /// What is to be removed, and when it was marked.
+    gone: Mark,
+    gone_at: f32,
 }
 
 impl Default for State {
@@ -56,6 +63,8 @@ impl Default for State {
             mark: None,
             follower: None,
             with_size: true,
+            gone: Mark::default(),
+            gone_at: 0.0,
         }
     }
 }
@@ -161,7 +170,11 @@ impl App {
     pub(super) fn take(&mut self, tool: Tool) {
         let layer = self.current().map_or(0, |l| l.id);
         let State { width, soft, follower, with_size, .. } = self.hand;
-        self.hand = State { tool, layer, width, soft, follower, with_size, ..State::default() };
+        // The brush and the line mark the same thing together.
+        let marking = matches!(tool, Tool::Sweep | Tool::Around) && self.hand.layer == layer;
+        let gone = if marking { std::mem::take(&mut self.hand.gone) } else { Mark::default() };
+        let gone_at = self.hand.gone_at;
+        self.hand = State { tool, layer, width, soft, follower, with_size, gone, gone_at, ..State::default() };
         self.brush.on = false;
         if tool != Tool::None {
             self.playing = false;
@@ -211,6 +224,7 @@ impl App {
             Tool::Lasso => self.cut_out(ui, painter, r, &l, lay),
             Tool::Erase | Tool::Restore => self.rub(ui, painter, r, &l, lay, at.1),
             Tool::Target => self.mark(ui, painter, r, lay),
+            Tool::Sweep | Tool::Around => self.mark_gone(ui, painter, r, &l, lay, at.1),
             Tool::Edit => return self.move_points(ui, painter, r, &l, lay),
         }
         true
@@ -317,6 +331,131 @@ impl App {
         let about = Tip(t("إلغاء", "Cancel"), t("يزيل المربع", "Removes the box"), "");
         if button(ui, Some(icons::CLOSE), t("إلغاء", "Cancel"), false, width, about).clicked() {
             self.take(Tool::None);
+        }
+    }
+
+    fn mark_gone(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay, fit: f32) {
+        let brush = self.hand.tool == Tool::Sweep;
+        let wide = self.hand.width * fit;
+        // In a video the thing is elsewhere at another moment.
+        let moves = matches!(l.content, Content::Video { .. }) && l.freeze.is_none();
+        let here = !moves || (self.hand.gone_at - self.time).abs() < 0.5 / self.project.fps as f32;
+        if let Some(line) = self.trace(ui, r, lay) {
+            if !here {
+                self.hand.gone = Mark::default();
+            }
+            self.hand.gone_at = self.time;
+            let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
+            let mut few = outline::simplify(&screen, 0.7);
+            few.truncate(4000);
+            let points: Vec<[f32; 2]> = few.into_iter().map(|p| lay.to_layer(p.into())).collect();
+            if brush {
+                let width = (wide / lay.whole_width(line[line.len() / 2])).clamp(1e-4, 4.0);
+                self.hand.gone.strokes.push(Wipe { points, width, soft: 0.0, restore: false });
+            } else if points.len() > 2 {
+                self.hand.gone.loops.push(points);
+            }
+        }
+        let ink = ACCENT.gamma_multiply(0.5);
+        let on_screen = |line: &[[f32; 2]]| line.iter().map(|p| lay.to_screen(*p)).collect::<Vec<Pos2>>();
+        if here {
+            for s in &self.hand.gone.strokes {
+                let width = s.width * lay.whole_width(s.points[s.points.len() / 2]);
+                match &on_screen(&s.points)[..] {
+                    [one] => drop(painter.circle_filled(*one, width / 2.0, ink)),
+                    line => drop(painter.add(Shape::line(line.to_vec(), Stroke::new(width, ink)))),
+                }
+            }
+            for line in &self.hand.gone.loops {
+                painter.add(Shape::closed_line(on_screen(line), Stroke::new(4.0, Color32::from_black_alpha(130))));
+                painter.add(Shape::closed_line(on_screen(line), Stroke::new(2.0, ACCENT)));
+            }
+        }
+        let drawn = if brush { Stroke::new(wide, ink) } else { Stroke::new(2.0, ACCENT) };
+        painter.add(Shape::line(on_screen(&self.hand.points), drawn));
+        if let Some(p) = r.hover_pos().filter(|_| brush) {
+            painter.circle_stroke(p, wide / 2.0, Stroke::new(2.5, Color32::from_black_alpha(150)));
+            painter.circle_stroke(p, wide / 2.0, Stroke::new(1.0, TEXT));
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        let none = self.hand.gone == Mark::default();
+        let text = match (none, here, brush) {
+            (true, _, true) => {
+                t("غطِّ العنصر كله بالفرشاة مع ظله", "Cover the whole thing with the brush, and its shadow")
+            }
+            (true, _, false) => t("اسحب خطًا حول العنصر مع ظله", "Drag a line around the thing, and its shadow"),
+            (_, true, _) => t("أكمل التحديد، أو اضغط «احذفه»", "Mark more, or press Remove it"),
+            _ => t("التحديد محفوظ للحظة التي رسمته فيها", "What you marked is kept for the moment you marked it"),
+        };
+        advice(painter, text);
+    }
+
+    /// Removing something from a picture or video, in the inspector.
+    pub(super) fn removing(&mut self, ui: &mut Ui, l: &Layer) {
+        let width = ui.available_width();
+        let tool = self.hand.tool;
+        let video = matches!(l.content, Content::Video { .. });
+        hint(
+            ui,
+            t(
+                "يحذف شيئًا ويملأ مكانه. الأنسب: سماء أو جدار أو عشب أو رمل. خلف وجه أو كتابة قد يبقى أثر",
+                "Removes a thing and fills its place. Best on sky, walls, grass or sand. Behind a face or writing, traces may stay",
+            ),
+        );
+        if video {
+            hint(ui, t("في الفيديو يجب أن تكون الكاميرا ثابتة", "In a video the camera must stand still"));
+        }
+        row(ui, 32.0, |ui| {
+            let half = (width - ui.spacing().item_spacing.x) / 2.0;
+            let parts = [
+                (
+                    Tool::Sweep,
+                    icons::BRUSH,
+                    t("فرشاة", "Brush"),
+                    t("غطِّ العنصر كله. الزيادة القليلة لا تضر", "Cover the whole thing. A little more does no harm"),
+                ),
+                (
+                    Tool::Around,
+                    icons::LASSO,
+                    t("خط حوله", "Line around"),
+                    t("اسحب خطًا يحيط بالعنصر", "Drag a line that goes around the thing"),
+                ),
+            ];
+            for (one, icon, name, about) in parts {
+                let on = tool == one;
+                if button(ui, Some(icon), name, on, half, Tip(name, about, "")).clicked() {
+                    self.take(if on { Tool::None } else { one });
+                }
+            }
+        });
+        if !matches!(tool, Tool::Sweep | Tool::Around) {
+            return;
+        }
+        if tool == Tool::Sweep {
+            number(ui, t("السماكة", "Width"), &mut self.hand.width, 2.0..=400.0, 60.0, "");
+        }
+        if self.hand.gone == Mark::default() {
+            return;
+        }
+        let about = Tip(
+            t("احذفه", "Remove it"),
+            t(
+                "ينشئ ملفًا جديدًا بلا هذا العنصر. ملفك الأصلي يبقى، ويمكنك التراجع",
+                "Makes a new file without it. Your own file stays, and you can undo",
+            ),
+            "",
+        );
+        ui.add_enabled_ui(self.work.is_none(), |ui| {
+            if button(ui, Some(icons::DELETE), t("احذفه", "Remove it"), true, width, about).clicked() {
+                let (mark, at) = (std::mem::take(&mut self.hand.gone), self.hand.gone_at);
+                self.take(Tool::None);
+                let name = t("يحذف العنصر", "Removing it");
+                self.start_work(l.id, crate::edited::Kind::Without(mark, at), name, ui.ctx().clone());
+            }
+        });
+        let about = Tip(t("امسح التحديد", "Clear the marks"), t("لتحدده من جديد", "To mark it again"), "");
+        if button(ui, Some(icons::RESET), about.0, false, width, about).clicked() {
+            self.hand.gone = Mark::default();
         }
     }
 
