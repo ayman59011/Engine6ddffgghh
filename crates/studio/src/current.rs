@@ -54,6 +54,10 @@ pub struct Settings {
     pub speech_language: String,
     /// The voice that reads texts aloud; empty for the first.
     pub voice: String,
+    /// Do not ask whether there is a newer version.
+    pub no_news: bool,
+    /// The newer version whose notice was closed.
+    pub old_news: String,
 }
 
 impl Settings {

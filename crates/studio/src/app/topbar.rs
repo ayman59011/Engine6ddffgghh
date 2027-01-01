@@ -8,6 +8,54 @@ use eframe::egui::{self, pos2, vec2, Id, Rect, Sense, Ui};
 use studio_core::Command;
 
 impl App {
+    /// Tells of a newer version, until it is closed.
+    pub(super) fn news_bar(&mut self, ui: &mut Ui) {
+        let news = lock(&self.news).clone();
+        let Some(news) = news.filter(|n| n.version != self.settings.old_news && !self.settings.no_news) else { return };
+        let frame = egui::Frame::new().fill(ACCENT_SOFT).inner_margin(egui::Margin::symmetric(12, 5));
+        let mut close = false;
+        egui::Panel::top("news").exact_size(40.0).frame(frame).show(ui, |ui| {
+            row(ui, 30.0, |ui| {
+                let head = if rtl() {
+                    format!("نسخة جديدة {}", news.version)
+                } else {
+                    format!("New version {}", news.version)
+                };
+                let (mark, _) = ui.allocate_exact_size(vec2(22.0, 30.0), Sense::hover());
+                paint_icon(ui.painter(), mark.center(), icons::DOWNLOAD, 16.0, ACCENT);
+                let notes = news.notes(!rtl());
+                let about = Tip(
+                    t("صفحة التنزيل", "Download page"),
+                    t(
+                        "تفتح في المتصفح. نزّل المثبّت وشغّله، وتبقى مشاريعك كما هي",
+                        "Opens in the browser. Download the installer and run it; your projects stay as they are",
+                    ),
+                    "",
+                );
+                let words = (ui.available_width() - 200.0).max(60.0);
+                let (rect, response) = ui.allocate_exact_size(vec2(words, 30.0), Sense::hover());
+                let line = format!("{head}  ·  {}", notes.lines().next().unwrap_or_default());
+                write(&ui.painter().with_clip_rect(rect), rect, &line, 13.5, TEXT, Side::Start);
+                response.on_hover_ui(|ui| {
+                    ui.set_max_width(340.0);
+                    for l in notes.lines() {
+                        label(ui, l, 12.5, TEXT);
+                    }
+                });
+                if button(ui, None, t("صفحة التنزيل", "Download page"), true, 130.0, about).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&news.page));
+                }
+                let about =
+                    Tip(t("إخفاء", "Hide"), t("لا يظهر ثانية لهذه النسخة", "Not shown again for this version"), "");
+                close = icon_button(ui, icons::CLOSE, false, about).clicked();
+            });
+        });
+        if close {
+            self.settings.old_news = news.version;
+            self.settings.save();
+        }
+    }
+
     pub(super) fn topbar(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
         row(ui, 38.0, |ui| {

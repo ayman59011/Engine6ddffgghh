@@ -15,6 +15,7 @@ mod fetch;
 mod files;
 mod follow;
 mod mcp;
+mod news;
 mod pack;
 mod report;
 mod rhythm;

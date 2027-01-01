@@ -455,7 +455,23 @@ impl App {
         self.tools_notice(ui);
         ui.add_space(8.0);
         let version = env!("CARGO_PKG_VERSION");
-        hint(ui, &format!("Motion Studio {version}"));
+        label(ui, &format!("Motion Studio {version}"), 15.0, TEXT);
+        let mut ask = !self.settings.no_news;
+        if switch(ui, t("نبّهني عند صدور نسخة جديدة", "Tell me of new versions"), &mut ask) {
+            self.settings.no_news = !ask;
+            self.settings.save();
+            if ask {
+                self.settings.old_news.clear();
+                self.look_for_news(ui.ctx());
+            }
+        }
+        hint(
+            ui,
+            t(
+                "يسأل GitHub مرة في اليوم، ولا يرسل شيئًا عنك أو عن مشاريعك",
+                "Asks GitHub once a day, and sends nothing about you or your projects",
+            ),
+        );
     }
 
     pub(super) fn set_language(&mut self, english: bool) {

@@ -203,6 +203,8 @@ pub struct App {
     narration: narration::State,
     /// A PDF to add, how many pages it has, and the first and last that are wanted.
     sheets: Option<(PathBuf, usize, usize, usize)>,
+    /// A newer version of the app, once it is known.
+    news: Arc<Mutex<Option<crate::news::News>>>,
     work: Option<work::Job>,
     /// How much shake to take out.
     smooth: u32,
@@ -318,6 +320,7 @@ impl App {
             speech: speech::State::default(),
             narration: narration::State::default(),
             sheets: None,
+            news: Arc::default(),
             work: None,
             smooth: studio_render::steady::USUAL,
             larger: studio_render::enlarge::Way { by: 2, clean: false },
@@ -327,6 +330,9 @@ impl App {
         };
         app.dialog.suit(app.project.design);
         app.check_tools(&cc.egui_ctx);
+        if !app.settings.no_news {
+            app.look_for_news(&cc.egui_ctx);
+        }
         std::thread::spawn(crate::connect::refresh);
         let fonts = app.fonts.clone();
         std::thread::spawn(move || {
@@ -347,6 +353,15 @@ impl App {
                 // Kept for the export window.
                 studio_render::hardware_encoder();
             }
+            ctx.request_repaint();
+        });
+    }
+
+    fn look_for_news(&self, ctx: &egui::Context) {
+        let (news, ctx) = (self.news.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let found = crate::news::look();
+            *lock(&news) = found;
             ctx.request_repaint();
         });
     }
@@ -1137,12 +1152,14 @@ impl eframe::App for App {
 
         let plain = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(10, 6));
         if self.start {
+            self.news_bar(ui);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(theme::BACK))
                 .show(ui, |ui| self.start_page(ui));
         } else {
             self.shortcuts(&ctx);
             egui::Panel::top("top").exact_size(50.0).frame(plain).show(ui, |ui| self.topbar(ui));
+            self.news_bar(ui);
             let tall = ctx.content_rect().height();
             egui::Panel::bottom("timeline")
                 .resizable(true)

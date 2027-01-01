@@ -7,7 +7,8 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A release in progress is not broken off.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: windows-latest
@@ -107,3 +108,27 @@ jobs:
         with:
           name: window
           path: ${{ runner.temp }}/window.png
+  # Publishes the installer when a version that was not published yet reaches main.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Motion-Studio-Setup
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is published already"
+            exit 0
+          fi
+          awk -v head="## $version" '$0 == head { on = 1; next } /^## / { on = 0 } on' CHANGES.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" Motion-Studio-Setup.exe --target "$GITHUB_SHA" \
+            --title "Motion Studio $version" --notes-file "$RUNNER_TEMP/notes.md"
