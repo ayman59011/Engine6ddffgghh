@@ -43,7 +43,7 @@ fn shake_goes_and_the_time_stays() {
     let (before, after) = (unrest(&shaky), unrest(&out));
     println!("unrest {before} -> {after}");
     assert!(after < before * 0.5, "{before} {after}");
-    assert!(told.windows(2).all(|w| w[1] >= w[0]) && *told.last().unwrap() > 0.9);
+    assert!(told.windows(2).all(|w| w[1] >= w[0]) && *told.last().unwrap() > 0.9, "{told:?}");
 
     let stopped = d.join("stopped.mp4");
     assert_eq!(steady::steady(&shaky, 0.0, 4.0, 10, &stopped, &mut |_| false).unwrap_err(), "cancelled");

@@ -22,6 +22,7 @@ pub fn steady(
     let text = |e: std::io::Error| e.to_string();
     let file = std::path::absolute(file).map_err(text)?;
     let out = std::path::absolute(out).map_err(text)?;
+    let length = to - from;
     // ffmpeg works inside this folder, so that no path has to be written into a filter.
     let folder = std::env::temp_dir()
         .join(format!("motion-studio-steady-{}", out.file_stem().unwrap_or_default().to_string_lossy()));
@@ -38,10 +39,24 @@ pub fn steady(
             .args(output);
         c
     };
+    // ffmpeg's own count can step back, or stop short of the end.
+    let mut most = 0.0f32;
+    let mut tell = |p: f32| {
+        most = most.max(p);
+        tell(most)
+    };
+    let mut half = |command, from: f32| {
+        follow(command, length, &mut |p| tell(from + p * 0.5))?;
+        if tell(from + 0.5) {
+            Ok(())
+        } else {
+            Err("cancelled".to_string())
+        }
+    };
     let result = (|| {
         let look = "vidstabdetect=shakiness=7:accuracy=15:result=moves.trf";
         let none = ["-an", "-f", "null", "-"].map(std::ffi::OsStr::new);
-        follow(pass(look, &none), to - from, &mut |p| tell(p * 0.5))?;
+        half(pass(look, &none), 0.0)?;
         // The picture grows just enough to hide the edges that the correction bares.
         let fix = format!(
             "vidstabtransform=input=moves.trf:smoothing={smooth}:optzoom=1:interpol=bicubic,\
@@ -53,7 +68,7 @@ pub fn steady(
                 .map(std::ffi::OsStr::new)
                 .to_vec();
         output.push(&target);
-        follow(pass(&fix, &output), to - from, &mut |p| tell(0.5 + p * 0.5))?;
+        half(pass(&fix, &output), 0.5)?;
         std::fs::rename(&part, &out).map_err(text)
     })();
     media::discard(&part);
