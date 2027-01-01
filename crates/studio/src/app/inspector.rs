@@ -2,7 +2,7 @@
 use super::lang::{layer_name, rtl, t};
 use super::theme::*;
 use super::widgets::*;
-use super::{catalog, icons, update, App};
+use super::{catalog, icons, lock, update, App};
 use crate::{facts::Facts, files};
 use eframe::egui::{self, Id, Ui};
 use studio_core::*;
@@ -295,6 +295,7 @@ impl App {
         let mut content = l.content.clone();
         let side = self.project.width.max(self.project.height) as f32;
         let mut changed = false;
+        let mut new_fonts = Vec::new();
         match &mut content {
             Content::Text { text, size, color: shade, font } => {
                 let options =
@@ -306,11 +307,33 @@ impl App {
                     ui.memory_mut(|m| m.request_focus(id));
                 }
                 changed |= self.fields.show(ui, id, text, options).changed;
-                let fonts = FONTS.map(|f| (f.to_string(), f.to_string()));
+                let fonts = {
+                    let (added, installed) = &*lock(&self.fonts);
+                    let mut all: Vec<String> = FONTS.iter().map(|f| f.to_string()).collect();
+                    for f in added.iter().chain(installed).chain([&*font]) {
+                        if !f.is_empty() && !all.contains(f) {
+                            all.push(f.clone());
+                        }
+                    }
+                    all.into_iter().map(|f| (f.clone(), f)).collect::<Vec<_>>()
+                };
                 if font.is_empty() {
                     *font = "Cairo".into();
                 }
                 changed |= choose(ui, t("الخط", "Font"), font, &fonts);
+                let about = Tip(
+                    t("إضافة خط", "Add a font"),
+                    t(
+                        "اختر ملف TTF أو OTF. يبقى متاحًا في كل مشاريعك",
+                        "Pick a TTF or OTF file. It stays for all your projects",
+                    ),
+                    "",
+                );
+                let (width, name) = (ui.available_width(), t("أضف خطًا من ملف", "Add a font file"));
+                if button(ui, Some(icons::PLUS), name, false, width, about).clicked() {
+                    let dialog = rfd::FileDialog::new().add_filter(t("خطوط", "Fonts"), &studio_render::fonts::KINDS);
+                    new_fonts = dialog.pick_files().unwrap_or_default();
+                }
                 changed |= number(ui, t("حجم الخط", "Font size"), size, 8.0..=side * 0.5, side * 0.06, "");
                 changed |= color(ui, t("اللون", "Colour"), shade);
             }
@@ -334,6 +357,7 @@ impl App {
             }
             self.change(c);
         }
+        self.add_fonts(&new_fonts);
         if matches!(l.content, Content::Text { .. }) {
             self.text_style(ui, l);
         }
@@ -413,6 +437,15 @@ impl App {
             let mut muted = l.muted;
             if switch(ui, t("كتم الصوت", "Mute"), &mut muted) {
                 self.flag(l.id, Flags { muted: Some(muted), ..Flags::default() });
+            }
+            let set = |denoise, duck| Command::SetSound { id: l.id, denoise, duck };
+            let mut percent = l.denoise * 100.0;
+            if number(ui, t("إزالة الضجيج", "Less noise"), &mut percent, 0.0..=100.0, 0.0, "%") {
+                self.change(set(Some(percent / 100.0), None));
+            }
+            let mut percent = l.duck * 100.0;
+            if number(ui, t("خفض مع الكلام", "Duck"), &mut percent, 0.0..=100.0, 0.0, "%") {
+                self.change(set(None, Some(percent / 100.0)));
             }
             let mut reverse = l.reverse;
             if switch(ui, t("تشغيل بالعكس", "Play backwards"), &mut reverse) {

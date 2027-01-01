@@ -1,3 +1,9 @@
 # The program carries the C runtime, so it starts on a PC without the Visual C++ Redistributable.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Speech recognition is built for any processor with AVX2, not only for the one that builds it,
+# and without the OpenMP library, which a PC may lack.
+[env]
+GGML_NATIVE = "OFF"
+GGML_OPENMP = "OFF"

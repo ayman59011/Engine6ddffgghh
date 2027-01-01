@@ -10,6 +10,7 @@ mod lang;
 mod library;
 mod player;
 mod recorder;
+mod speech;
 mod start;
 mod theme;
 mod thumbs;
@@ -174,6 +175,9 @@ pub struct App {
     recorder: Option<recorder::Recorder>,
     tools: Arc<Mutex<Tools>>,
     assistant: assistant::State,
+    speech: speech::State,
+    /// Fonts to choose from besides the built-in ones: added by the user, then installed on the computer.
+    fonts: Arc<Mutex<(Vec<String>, Vec<String>)>>,
 }
 
 struct Sound {
@@ -202,6 +206,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetTextStyle { id, .. }
         | Command::SetGradient { id, .. }
         | Command::SetMotion { id, .. }
+        | Command::SetSound { id, .. }
         | Command::SetMask { id, .. }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
         Command::SetCanvas { .. } => Some(format!("{kind:?}")),
@@ -248,10 +253,18 @@ impl App {
             recorder: None,
             tools: Arc::new(Mutex::new(Tools::Checking)),
             assistant: assistant::State::default(),
+            speech: speech::State::default(),
+            fonts: Arc::default(),
             store,
         };
         app.check_tools(&cc.egui_ctx);
         std::thread::spawn(crate::connect::refresh);
+        let fonts = app.fonts.clone();
+        std::thread::spawn(move || {
+            lock(&fonts).0 = studio_render::fonts::added();
+            let installed = studio_render::fonts::installed();
+            lock(&fonts).1 = installed;
+        });
         Ok(app)
     }
 
@@ -720,6 +733,11 @@ impl App {
         if files.is_empty() {
             return;
         }
+        let (fonts, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| studio_render::fonts::is_font(f));
+        self.add_fonts(&fonts);
+        if files.is_empty() {
+            return;
+        }
         if let [one] = &files[..] {
             let kind = facts::extension(one);
             if kind == "json" {
@@ -738,21 +756,35 @@ impl App {
         self.section = Section::Media;
     }
 
+    /// Keeps the user's own fonts for every project, and gives the last one to the selected text.
+    fn add_fonts(&mut self, files: &[PathBuf]) {
+        let mut last = None;
+        for f in files {
+            match studio_render::fonts::add(f) {
+                Ok(name) => last = Some(name),
+                Err(e) => self.fail(e),
+            }
+        }
+        let Some(name) = last else { return };
+        lock(&self.fonts).0 = studio_render::fonts::added();
+        self.toast(Kind::Good, format!("{} {name}", t("أُضيف الخط", "Added the font")), None);
+        let text = self.current().filter(|l| !l.locked).map(|l| (l.id, l.content.clone()));
+        if let Some((id, Content::Text { text, size, color, .. })) = text {
+            let mut c = update(id);
+            if let Command::UpdateLayer { content, .. } = &mut c {
+                *content = Some(Content::Text { text, size, color, font: name });
+            }
+            self.change(c);
+        }
+    }
+
     fn subtitles(&mut self, path: &Path) {
         let captions = std::fs::read(path).map(|d| parse_srt(&String::from_utf8_lossy(&d))).unwrap_or_default();
         if captions.is_empty() {
             self.toast(Kind::Bad, t("لم أجد نصوصًا في هذا الملف", "There are no subtitles in this file"), None);
             return;
         }
-        let count = captions.len();
-        if self.change(Command::AddCaptions { captions, size: None, color: None }).is_some() {
-            let text = if lang::rtl() {
-                format!("أُضيفت {count} من أسطر الترجمة")
-            } else {
-                format!("Added {count} subtitles")
-            };
-            self.toast(Kind::Good, text, None);
-        }
+        self.add_captions(captions);
     }
 }
 
@@ -787,6 +819,7 @@ impl eframe::App for App {
             self.thumbs.retry();
         }
         self.follow_assistant(&ctx);
+        self.follow_speech();
 
         let now = Instant::now();
         self.play((now - self.last_tick).as_secs_f32().min(0.25));

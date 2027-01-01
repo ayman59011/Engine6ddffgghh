@@ -9,6 +9,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use studio_core::Store;
 
 struct Server {
@@ -23,7 +24,7 @@ impl Server {
             ("new_project", Some(_)) => Err("this server was started for one project".into()),
             (_, fixed) => {
                 let store = fixed.as_ref().map_or_else(current::open, Store::open)?;
-                tools::run(&store, name, args, &mut || true)
+                tools::run(&store, name, args, &AtomicBool::new(false))
             }
         }
     }

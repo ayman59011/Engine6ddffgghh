@@ -11,12 +11,14 @@ mod facts;
 mod files;
 mod mcp;
 mod report;
+mod speech;
 mod tools;
 
 use std::path::PathBuf;
 use studio_core::Store;
 
 fn main() {
+    studio_render::fonts::keep_in(current::home().join("fonts"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("mcp") => mcp::serve(args.get(1).map(PathBuf::from)),

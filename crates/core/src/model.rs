@@ -86,6 +86,10 @@ pub struct Layer {
     pub reverse: bool,
     /// Holds a video at this many seconds into its file.
     pub freeze: Option<f32>,
+    /// How much steady background noise is taken out of the sound, 0 to 1.
+    pub denoise: f32,
+    /// How far this sound goes down while the others are heard, 0 to 1. For music under speech.
+    pub duck: f32,
     pub crop: Crop,
     /// Seconds over which the picture and sound appear and disappear.
     pub fade_in: f32,
@@ -124,6 +128,8 @@ impl Default for Layer {
             speed: 1.0,
             reverse: false,
             freeze: None,
+            denoise: 0.0,
+            duck: 0.0,
             crop: Crop::default(),
             fade_in: 0.0,
             fade_out: 0.0,

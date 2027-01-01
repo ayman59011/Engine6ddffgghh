@@ -14,6 +14,7 @@ pub fn add_inputs(
     first: usize,
 ) -> Result<Option<String>, String> {
     let mut filters = Vec::new();
+    let mut ducks = Vec::new();
     for l in &p.layers {
         let end = l.end.min(p.duration);
         let begin = l.start.max(from);
@@ -44,18 +45,46 @@ pub fn add_inputs(
         if l.fade_out > 0.0 {
             gain = format!("{gain}*max(0,min(1,({}-t)/{}))", l.end - begin, l.fade_out);
         }
+        let clean = if l.denoise > 0.0 {
+            format!("highpass=f=80,afftdn=nr={:.1}:nf=-25:tn=1,", 6.0 + 24.0 * l.denoise.min(1.0))
+        } else {
+            String::new()
+        };
+        ducks.push(l.duck);
         let delay = ((begin - from) * 1000.0).round() as u64;
         filters.push(format!(
-            "[{}:a]{turn}asetpts=PTS-STARTPTS,{tempo},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
+            "[{}:a]{turn}asetpts=PTS-STARTPTS,{clean}{tempo},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
             first + n
         ));
     }
     if filters.is_empty() {
         return Ok(None);
     }
-    let inputs: String = (0..filters.len()).map(|n| format!("[a{n}]")).collect();
+    Ok(Some(format!("{};{}", filters.join(";"), mix(&ducks))))
+}
+
+/// Joins `[a0]`, `[a1]`... into `[mix]`. Sounds with a duck above 0 go down while the rest are heard.
+fn mix(ducks: &[f32]) -> String {
+    let (low, rest): (Vec<usize>, Vec<usize>) = (0..ducks.len()).partition(|n| ducks[*n] > 0.0);
+    let join = |list: &[String]| format!("{}amix=inputs={}:normalize=0", list.concat(), list.len());
+    let names = |list: &[usize]| list.iter().map(|n| format!("[a{n}]")).collect::<Vec<_>>();
     // apad fills silence to the end, so the length is set by `-t` on the output.
-    Ok(Some(format!("{};{inputs}amix=inputs={}:normalize=0,apad[mix]", filters.join(";"), filters.len())))
+    if low.is_empty() || rest.is_empty() {
+        return format!("{},apad[mix]", join(&names(&(0..ducks.len()).collect::<Vec<_>>())));
+    }
+    const SAME: &str = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
+    let keys: String = low.iter().map(|n| format!("[k{n}]")).collect();
+    let mut graph = format!("{},{SAME},asplit={}[speech]{keys}", join(&names(&rest)), low.len() + 1);
+    let mut all = vec!["[speech]".to_string()];
+    for n in low {
+        let ratio = 1.0 + 19.0 * ducks[n].min(1.0).powi(2);
+        graph += &format!(
+            ";[k{n}]apad[p{n}];[a{n}]{SAME}[b{n}];[b{n}][p{n}]sidechaincompress=\
+             threshold=0.01:ratio={ratio:.2}:attack=40:release=600:knee=4[d{n}]"
+        );
+        all.push(format!("[d{n}]"));
+    }
+    format!("{graph};{},apad[mix]", join(&all))
 }
 
 /// An animated volume as an ffmpeg expression of `t`, which counts from `begin`.

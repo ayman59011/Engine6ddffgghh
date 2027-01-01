@@ -67,6 +67,12 @@ impl App {
         {
             self.dialog.settings = false;
         }
+        if self.speech.open {
+            let head = t("ترجمة تلقائية من الكلام", "Subtitles from speech");
+            if modal(ctx, "speech", 440.0, head, |ui| self.speech_page(ui)) {
+                self.speech.open = false;
+            }
+        }
         if self.dialog.keys && modal(ctx, "keys", 440.0, t("اختصارات لوحة المفاتيح", "Keyboard shortcuts"), keys_page)
         {
             self.dialog.keys = false;

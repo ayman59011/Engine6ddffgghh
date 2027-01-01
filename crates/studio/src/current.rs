@@ -44,6 +44,9 @@ pub struct Settings {
     pub assistant_agreed: bool,
     /// The Claude model of the assistant; empty for the usual one.
     pub model: String,
+    /// How speech is turned into subtitles; empty for the usual way.
+    pub speech_model: String,
+    pub speech_language: String,
 }
 
 impl Settings {

@@ -59,6 +59,36 @@ jobs:
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
           $picture.Save("$env:RUNNER_TEMP\window.png")
           Stop-Process -Id $app.Id
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\motion-studio.iss
+          if ($LASTEXITCODE) { throw "the installer was not built" }
+      - name: It installs, opens and leaves
+        shell: pwsh
+        run: |
+          $env:MOTION_STUDIO_HOME = "$env:RUNNER_TEMP\installed"
+          $setup = Start-Process target\installer\Motion-Studio-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($setup.ExitCode) { throw "setup ended with $($setup.ExitCode)" }
+          $folder = "$env:LOCALAPPDATA\Programs\Motion Studio"
+          $links = "$([Environment]::GetFolderPath('Programs'))\Motion Studio.lnk", "$([Environment]::GetFolderPath('Desktop'))\Motion Studio.lnk"
+          foreach ($link in $links) { if (!(Test-Path $link)) { throw "no shortcut $link" } }
+          $app = Start-Process "$folder\motion-studio.exe" -PassThru
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          if ($app.HasExited -or $app.MainWindowTitle -ne "Motion Studio") { throw "the installed app does not open" }
+          Stop-Process -Id $app.Id
+          $app.WaitForExit()
+          Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          Start-Sleep -Seconds 5
+          foreach ($left in $links + "$folder\motion-studio.exe") { if (Test-Path $left) { throw "$left is still there" } }
+          if (!(Test-Path $env:MOTION_STUDIO_HOME)) { throw "the user's folder is gone" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Motion-Studio-Setup
+          path: target/installer/Motion-Studio-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Motion-Studio-windows

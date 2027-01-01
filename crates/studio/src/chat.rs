@@ -198,7 +198,7 @@ impl Run<'_> {
         let args = serde_json::to_value(&call.input).unwrap_or_default();
         (self.tell)(Event::Step { name: call.name.clone(), args: args.clone() });
         let stop = self.stop;
-        let answer = tools::run(self.store, &call.name, args, &mut || !stop.load(Ordering::Relaxed));
+        let answer = tools::run(self.store, &call.name, args, stop);
         let picture = answer.iter().flatten().find_map(|p| match p {
             Part::Image(png) => Some(png.clone()),
             Part::Text(_) => None,

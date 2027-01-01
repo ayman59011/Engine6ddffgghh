@@ -16,6 +16,7 @@ const BUILT_IN: [&[u8]; 5] = [
 pub struct Text {
     fonts: FontSystem,
     cache: SwashCache,
+    added: crate::fonts::Loaded,
 }
 
 impl Text {
@@ -24,7 +25,7 @@ impl Text {
         for font in BUILT_IN {
             fonts.db_mut().load_font_data(font.to_vec());
         }
-        Self { fonts, cache: SwashCache::new() }
+        Self { fonts, cache: SwashCache::new(), added: Default::default() }
     }
 
     /// Draws the text with its letters up to byte `shown`; the size is that of the whole text.
@@ -38,12 +39,18 @@ impl Text {
         shown: usize,
     ) -> Option<Pixmap> {
         let [r, g, b, a] = parse_color(color)?;
+        self.added.update(self.fonts.db_mut());
         // The default height leaves room for Amiri's marks.
         let line = size * st.line_height;
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
         let family = if font.is_empty() { "Cairo" } else { font };
-        // These come with every weight; the letters of other fonts are thickened below.
-        let has_bold = matches!(family, "Cairo" | "Reem Kufi");
+        // These two hold every weight in one file. Letters of fonts without a bold are thickened below.
+        let has_bold = matches!(family, "Cairo" | "Reem Kufi")
+            || self
+                .fonts
+                .db()
+                .faces()
+                .any(|f| f.weight >= Weight::SEMIBOLD && f.families.iter().any(|n| n.0 == family));
         let weight = if st.bold && has_bold { Weight::BOLD } else { Weight::NORMAL };
         let attrs = Attrs::new().family(Family::Name(family)).weight(weight);
         buffer.set_text(text, &attrs, Shaping::Advanced, None);

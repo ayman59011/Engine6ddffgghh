@@ -319,6 +319,9 @@ impl App {
         hint(ui, t("اضغط على شكل ليُضاف عند المؤشر، ثم اكتب نصك", "Click a look to add it, then type your words"));
         let looks = catalog::text_looks();
         let mut add = None;
+        if crate::speech::OFFERED {
+            self.speech_button(ui);
+        }
         grid(ui, looks.len(), 118.0, 92.0, |ui, i, rect, response| {
             let look = &looks[i];
             let lively = look.motion.is_some() || look.enter.is_some() || look.text.reveal != Reveal::None;
@@ -486,6 +489,40 @@ impl App {
                 {
                     if let Some(l) = &layer {
                         self.change(Command::DetachAudio { id: l.id });
+                    }
+                }
+            });
+            let clean = layer.as_ref().is_some_and(|l| l.denoise > 0.0);
+            let about = Tip(
+                t("إزالة الضجيج", "Remove noise"),
+                t("يخفف صوت المروحة والهواء والطنين من التسجيل", "Takes fans, wind and hum out of a recording"),
+                "",
+            );
+            let any = layer.as_ref().is_some_and(|l| l.is_media());
+            ui.add_enabled_ui(any, |ui| {
+                if button(ui, Some(icons::ERASER), t("أزل الضجيج", "Remove noise"), clean, width, about).clicked()
+                {
+                    if let Some(l) = &layer {
+                        let denoise = Some(if clean { 0.0 } else { 0.5 });
+                        self.change(Command::SetSound { id: l.id, denoise, duck: None });
+                    }
+                }
+            });
+            let low = layer.as_ref().is_some_and(|l| l.duck > 0.0);
+            let about = Tip(
+                t("خفض الموسيقى", "Duck the music"),
+                t(
+                    "حدد مقطع الموسيقى. ينخفض وحده عندما يُسمع صوت آخر ثم يعود",
+                    "Select the music. It goes down by itself while another sound is heard, then comes back",
+                ),
+                "",
+            );
+            ui.add_enabled_ui(any, |ui| {
+                let text = t("اخفضه أثناء الكلام", "Lower it under speech");
+                if button(ui, Some(icons::DOWN), text, low, width, about).clicked() {
+                    if let Some(l) = &layer {
+                        let duck = Some(if low { 0.0 } else { 0.6 });
+                        self.change(Command::SetSound { id: l.id, denoise: None, duck });
                     }
                 }
             });

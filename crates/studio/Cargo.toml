@@ -20,9 +20,15 @@ cpal = "0.18"
 unicode-bidi = "0.3"
 cosmic-text = "0.19"
 anthropic = { version = "0.5", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+sha2 = "0.11"
+whisper-rs = { version = "0.16", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 tiny_http = "0.12"

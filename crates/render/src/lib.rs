@@ -2,6 +2,7 @@
 pub mod audio;
 mod effects;
 mod export;
+pub mod fonts;
 pub mod media;
 mod shapes;
 mod style;

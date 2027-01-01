@@ -128,6 +128,14 @@ pub enum Command {
         id: u64,
         flags: Flags,
     },
+    /// For video and audio. Leave out what should stay.
+    SetSound {
+        id: u64,
+        /// Takes out steady background noise, 0 to 1. About 0.5 suits most recordings.
+        denoise: Option<f32>,
+        /// Lowers this sound while the others are heard, 0 to 1. Set it on the music, not on the speech.
+        duck: Option<f32>,
+    },
     MoveKeyframe {
         id: u64,
         prop: Prop,
@@ -582,6 +590,17 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             l.flip_x = flags.flip_x.unwrap_or(l.flip_x);
             l.flip_y = flags.flip_y.unwrap_or(l.flip_y);
             l.reverse = flags.reverse.unwrap_or(l.reverse);
+        }
+        Command::SetSound { id, denoise, duck } => {
+            let i = index_of(p, id)?;
+            if !p.layers[i].is_media() {
+                return Err("only video and audio have sound".into());
+            }
+            if ![denoise, duck].iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
+                return Err("denoise and duck are 0 to 1".into());
+            }
+            p.layers[i].denoise = denoise.unwrap_or(p.layers[i].denoise);
+            p.layers[i].duck = duck.unwrap_or(p.layers[i].duck);
         }
         Command::MoveKeyframe { id, prop, from, to } => {
             finite(to, "to")?;
