@@ -185,6 +185,11 @@ pub enum Command {
         id: u64,
         cutout: Option<Cutout>,
     },
+    /// Ties two or more layers together, so that the window selects and moves them as one, or unties them.
+    Group {
+        ids: Vec<u64>,
+        on: bool,
+    },
     /// Keeps only these parts of a layer, as [start, end] in project seconds, and closes the gaps.
     KeepRanges {
         id: u64,
@@ -443,6 +448,13 @@ fn follow(p: &mut Project, i: usize, old_end: f32) {
     }
 }
 
+/// A layer that is left alone in its group has none.
+fn end_lone_groups(p: &mut Project) {
+    let groups: Vec<u64> = p.layers.iter().map(|l| l.group).collect();
+    let alone = |g: u64| groups.iter().filter(|o| **o == g).count() < 2;
+    p.layers.iter_mut().filter(|l| alone(l.group)).for_each(|l| l.group = 0);
+}
+
 /// Applies one command. Returns the id of the layer it created, if any.
 /// On error the project is unchanged.
 pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
@@ -640,12 +652,14 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         Command::RemoveLayer { id } => {
             let i = index_of(p, id)?;
             p.layers.remove(i);
+            end_lone_groups(p);
         }
         Command::RippleDelete { id } => {
             let i = index_of(p, id)?;
             let gone = p.layers.remove(i);
             // A layer that owned its row leaves the row to the others.
             ripple(p, gone.row(), gone.end, gone.start - gone.end);
+            end_lone_groups(p);
         }
         Command::SetFlags { id, flags } => {
             let i = index_of(p, id)?;
@@ -776,6 +790,18 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 finite(c.to, "to")?;
             }
             p.layers[i].cutout = cutout;
+        }
+        Command::Group { ids, on } => {
+            for id in &ids {
+                index_of(p, *id)?;
+            }
+            if on && !ids.iter().any(|id| *id != ids[0]) {
+                return Err("a group needs two layers or more".into());
+            }
+            let group = if on { p.next_id } else { 0 };
+            p.next_id += u64::from(on);
+            p.layers.iter_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.group = group);
+            end_lone_groups(p);
         }
         Command::KeepRanges { id, mut ranges } => {
             let layer = p.layers[index_of(p, id)?].clone();
@@ -923,7 +949,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let mut copy = *layer;
             let by = start - copy.start;
             shift(&mut copy, by);
-            (copy.id, copy.track) = (id, 0);
+            (copy.id, copy.track, copy.group) = (id, 0, 0);
             p.layers.push(copy);
             return Ok(Some(id));
         }
@@ -931,7 +957,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let i = index_of(p, id)?;
             let new = new_id(p)?;
             let mut copy = p.layers[i].clone();
-            (copy.id, copy.track) = (new, 0);
+            (copy.id, copy.track, copy.group) = (new, 0, 0);
             copy.name.push_str(" copy");
             // Above the whole row, so the row stays together.
             let row = p.layers[i].row();

@@ -214,6 +214,20 @@ impl App {
             if icon_if(ui, any, icons::DUPLICATE, about) {
                 self.duplicate();
             }
+            let grouped = self.grouped();
+            let about = Tip(
+                if grouped { t("فك المجموعة", "Ungroup") } else { t("تجميع", "Group") },
+                t(
+                    "تُحدَّد المقاطع المجمّعة وتتحرك معًا. Alt مع النقر يحدد واحدًا منها",
+                    "Grouped clips are selected and moved together. Alt and click selects one",
+                ),
+                if grouped { "Ctrl+Shift+G" } else { "Ctrl+G" },
+            );
+            ui.add_enabled_ui(self.selected.len() > 1, |ui| {
+                if icon_button(ui, icons::GROUP, grouped, about).clicked() {
+                    self.group(!grouped);
+                }
+            });
             separator(ui);
             let video =
                 self.current().filter(|l| matches!(l.content, Content::Video { .. }) && !l.locked).map(|l| l.id);
@@ -420,6 +434,7 @@ impl App {
         let begin = bar.min.x.max(seen.min.x);
         if bar.max.x - begin > 34.0 {
             let mut marks = vec![icon];
+            marks.extend((l.group != 0).then_some(icons::GROUP));
             marks.extend(l.locked.then_some(icons::LOCK));
             marks.extend((l.muted && l.is_media()).then_some(icons::MUTED));
             marks.extend(l.reverse.then_some(icons::REVERSE));
@@ -461,8 +476,9 @@ impl App {
             }
         }
         let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+        let alone = ui.input(|i| i.modifiers.alt);
         if body.clicked() || (body.secondary_clicked() && !on) {
-            self.select(l.id, add);
+            self.select(l.id, add, alone);
         }
         if body.double_clicked() && matches!(l.content, Content::Text { .. }) {
             self.inspector.write = true;
@@ -470,8 +486,8 @@ impl App {
         }
         for (r, part) in [(&body, Part::Body), (&first, Part::Start), (&second, Part::End)] {
             if r.drag_started_by(egui::PointerButton::Primary) {
-                if !self.selected.contains(&l.id) {
-                    self.select(l.id, add);
+                if !self.selected.contains(&l.id) || (alone && l.group != 0) {
+                    self.select(l.id, add, alone);
                 } else {
                     // The dragged clip leads.
                     self.selected.retain(|s| *s != l.id);
@@ -727,6 +743,7 @@ impl App {
         };
         self.selected = rows.iter().flat_map(|r| r.layers.iter().filter(|l| inside(r, l)).map(|l| l.id)).collect();
         if !ui.input(|i| i.pointer.primary_down()) {
+            self.whole_groups();
             self.timeline.boxed = None;
         }
     }
@@ -760,6 +777,15 @@ impl App {
         }
         if menu_item(ui, icons::DUPLICATE, t("تكرار", "Duplicate"), "Ctrl+D", any) {
             self.duplicate();
+        }
+        let grouped = self.grouped();
+        let (word, keys) = if grouped {
+            (t("فك المجموعة", "Ungroup"), "Ctrl+Shift+G")
+        } else {
+            (t("تجميع", "Group"), "Ctrl+G")
+        };
+        if menu_item(ui, icons::GROUP, word, keys, self.selected.len() > 1) {
+            self.group(!grouped);
         }
         if menu_item(ui, icons::DELETE, t("حذف", "Delete"), "Delete", any) {
             self.delete(false);

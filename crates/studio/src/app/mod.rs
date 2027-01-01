@@ -359,15 +359,64 @@ impl App {
         self.selected.last().and_then(|id| self.project.layer(*id))
     }
 
-    fn select(&mut self, id: u64, add: bool) {
-        if add && self.selected.contains(&id) {
-            self.selected.retain(|s| *s != id);
-        } else {
-            if !add {
-                self.selected.clear();
-            }
-            self.selected.push(id);
+    /// Selects a layer with its group, or `alone`.
+    fn select(&mut self, id: u64, add: bool, alone: bool) {
+        let off = add && self.selected.contains(&id);
+        if !add {
+            self.selected.clear();
         }
+        let group = self.project.layer(id).map_or(0, |l| l.group);
+        let with = |l: &&Layer| l.id != id && group != 0 && !alone && l.group == group;
+        let mut ids: Vec<u64> = self.project.layers.iter().filter(with).map(|l| l.id).collect();
+        // The one that was clicked leads.
+        ids.push(id);
+        self.selected.retain(|s| !ids.contains(s));
+        if !off {
+            self.selected.extend(ids);
+        }
+    }
+
+    /// Adds the rest of every group of which a part is selected.
+    fn whole_groups(&mut self) {
+        let chosen = |l: &&Layer| l.group != 0 && self.selected.contains(&l.id);
+        let groups: Vec<u64> = self.project.layers.iter().filter(chosen).map(|l| l.group).collect();
+        let missing = |l: &&Layer| groups.contains(&l.group) && !self.selected.contains(&l.id);
+        let mut all: Vec<u64> = self.project.layers.iter().filter(missing).map(|l| l.id).collect();
+        all.append(&mut self.selected);
+        self.selected = all;
+    }
+
+    /// Whether everything selected is one group already.
+    fn grouped(&self) -> bool {
+        let mut groups = self.selected.iter().filter_map(|id| self.project.layer(*id)).map(|l| l.group);
+        let first = groups.next().unwrap_or(0);
+        first != 0 && self.selected.len() > 1 && groups.all(|g| g == first)
+    }
+
+    fn group(&mut self, on: bool) {
+        let ids = self.selected.clone();
+        if on && ids.len() < 2 {
+            return self
+                .note(t("حدد عنصرين أو أكثر أولًا: Ctrl مع النقر", "Select two or more things first: Ctrl and click"));
+        }
+        self.change(Command::Group { ids, on });
+    }
+
+    /// Selects layers that were just made, copies of others with these groups, and groups them like those.
+    fn select_copies(&mut self, from: u64, groups: &[u64]) {
+        let mut made: Vec<u64> = self.project.layers.iter().map(|l| l.id).filter(|id| *id >= from).collect();
+        made.sort_unstable();
+        if made.len() != groups.len() {
+            return;
+        }
+        let mut kinds: Vec<u64> = groups.iter().copied().filter(|g| *g != 0).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        let of = |g: u64| made.iter().zip(groups).filter(|m| *m.1 == g).map(|m| *m.0).collect::<Vec<u64>>();
+        let commands =
+            kinds.into_iter().map(of).filter(|ids| ids.len() > 1).map(|ids| Command::Group { ids, on: true });
+        self.change_all(commands.collect());
+        self.selected = made;
     }
 
     /// Shows the change at once; `flush` saves it when the pointer is released.
@@ -525,7 +574,11 @@ impl App {
 
     fn duplicate(&mut self) {
         let commands = self.selected.iter().map(|id| Command::DuplicateLayer { id: *id }).collect();
-        self.change_all(commands);
+        let groups: Vec<u64> = self.selected.iter().filter_map(|id| self.project.layer(*id)).map(|l| l.group).collect();
+        let from = self.project.next_id;
+        if self.change_all(commands).is_some() {
+            self.select_copies(from, &groups);
+        }
     }
 
     /// Puts the selected layers on the clipboard, where another project can pick them up too.
@@ -539,10 +592,13 @@ impl App {
     fn paste(&mut self, text: &str) {
         let Ok(layers) = serde_json::from_str::<Vec<Layer>>(text) else { return };
         let first = layers.iter().map(|l| l.start).fold(f32::MAX, f32::min);
-        let time = self.time;
+        let (time, from) = (self.time, self.project.next_id);
+        let groups: Vec<u64> = layers.iter().map(|l| l.group).collect();
         let commands =
             layers.into_iter().map(|l| Command::Paste { start: time + l.start - first, layer: Box::new(l) }).collect();
-        self.change_all(commands);
+        if self.change_all(commands).is_some() {
+            self.select_copies(from, &groups);
+        }
     }
 
     /// A path the project keeps: relative when the file is beside it.
@@ -665,6 +721,11 @@ impl App {
         }
         if pressed(command, Key::D) {
             self.duplicate();
+        }
+        if pressed(command | shift, Key::G) {
+            self.group(false);
+        } else if pressed(command, Key::G) {
+            self.group(true);
         }
         if pressed(command, Key::A) {
             self.selected = self.project.layers.iter().map(|l| l.id).collect();

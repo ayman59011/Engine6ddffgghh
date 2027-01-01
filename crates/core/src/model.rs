@@ -64,6 +64,8 @@ pub struct Layer {
     pub visible: bool,
     /// Layers with the same track share a row on the timeline. 0 means a row of its own.
     pub track: u64,
+    /// Layers with the same number, other than 0, are selected and moved together.
+    pub group: u64,
     /// Protected from changes in the window.
     pub locked: bool,
     pub muted: bool,
@@ -118,6 +120,7 @@ impl Default for Layer {
             end: 1.0,
             visible: true,
             track: 0,
+            group: 0,
             locked: false,
             muted: false,
             x: Track::fixed(0.0),

@@ -268,9 +268,13 @@ fn keys_page(ui: &mut Ui) {
         ("Ctrl + Z / Y", t("تراجع وإعادة", "Undo and redo")),
         ("Ctrl + C / X / V", t("نسخ وقص ولصق", "Copy, cut and paste")),
         ("Ctrl + D", t("تكرار المحدد", "Duplicate")),
+        ("Ctrl + G", t("تجميع المحدد، ومع Shift فك المجموعة", "Group, and with Shift ungroup")),
         ("Ctrl + A", t("تحديد الكل", "Select all")),
         ("Ctrl + ⇕", t("تكبير الخط الزمني أو الصورة بعجلة الماوس", "Zoom the timeline or picture with the wheel")),
-        ("Alt", t("أثناء السحب: بلا التصاق", "While dragging: no snapping")),
+        (
+            "Alt",
+            t("مع النقر: عنصر واحد من مجموعته. أثناء السحب: بلا التصاق", "Click: one of a group. Dragging: no snapping"),
+        ),
         ("Ctrl + E", t("تصدير", "Export")),
         ("Ctrl + N / O", t("مشروع جديد أو فتح مشروع", "New or open project")),
     ];

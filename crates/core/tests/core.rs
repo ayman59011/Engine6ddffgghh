@@ -320,3 +320,29 @@ fn another_version_of_a_file_shows_the_same_moments() {
     }
     assert!(p.media.contains(&"b.mp4".to_string()));
 }
+
+#[test]
+fn groups_hold_through_cuts_and_end_when_one_is_left() {
+    let s = store("groups");
+    let (_, ids) = s.edit(vec![text("a"), text("b"), text("c")]).unwrap();
+    let of = |p: &Project| ids.iter().map(|id| p.layer(*id).map_or(0, |l| l.group)).collect::<Vec<_>>();
+    let p = s.edit(vec![Command::Group { ids: ids[..2].to_vec(), on: true }]).unwrap().0;
+    let g = of(&p);
+    assert!(g[0] != 0 && g[0] == g[1] && g[2] == 0);
+    assert_eq!(of(&s.undo().unwrap()), [0, 0, 0]);
+    assert_eq!(of(&s.redo().unwrap()), g);
+    let p = s.edit(vec![Command::Split { id: ids[0], t: 1.0 }, Command::DuplicateLayer { id: ids[1] }]).unwrap().0;
+    // Both halves stay, and a copy is on its own.
+    assert_eq!(p.layers.iter().filter(|l| l.group == g[0]).count(), 3);
+    assert!(s.edit(vec![Command::Group { ids: vec![ids[2], ids[2]], on: true }]).is_err());
+    assert!(s.edit(vec![Command::Group { ids: vec![ids[2], 999], on: true }]).is_err());
+    // A new id never repeats the number of a group.
+    let mut p = Project::default();
+    let ids: Vec<u64> = ["a", "b", "c"].iter().map(|w| apply(&mut p, text(w)).unwrap().unwrap()).collect();
+    apply(&mut p, Command::Group { ids: ids.clone(), on: true }).unwrap();
+    assert!(apply(&mut p, text("d")).unwrap().unwrap() > p.layers[0].group);
+    apply(&mut p, Command::RemoveLayer { id: ids[0] }).unwrap();
+    assert!(p.layer(ids[1]).unwrap().group != 0);
+    apply(&mut p, Command::RemoveLayer { id: ids[1] }).unwrap();
+    assert!(p.layers.iter().all(|l| l.group == 0));
+}

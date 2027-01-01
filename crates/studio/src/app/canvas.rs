@@ -356,7 +356,7 @@ impl App {
             if handle.is_none() {
                 match self.hit((p - rect.min) / fit) {
                     Some(id) if started && self.selected.contains(&id) => {}
-                    Some(id) => self.select(id, add),
+                    Some(id) => self.select(id, add, ui.input(|i| i.modifiers.alt)),
                     None if !add => self.selected.clear(),
                     None => {}
                 }
