@@ -259,6 +259,71 @@ pub fn shapes(side: f32, color: &str) -> Vec<(Content, &'static str)> {
     all
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shot {
+    In,
+    Out,
+    Side,
+    Orbit,
+}
+
+/// Ready movements of the camera.
+pub fn shots() -> [(Shot, &'static str); 4] {
+    [
+        (Shot::In, t("تقريب", "Push in")),
+        (Shot::Out, t("إبعاد", "Pull out")),
+        (Shot::Side, t("مرور جانبي", "Side pass")),
+        (Shot::Orbit, t("دوران خفيف", "Light orbit")),
+    ]
+}
+
+/// One of them, from start to end of a project. None shows the edge of a video that fills the canvas.
+pub fn camera(shot: Shot, p: &Project) -> Camera {
+    let move_ = |from: f32, to: f32| {
+        let mut track = Track::fixed(from);
+        track.set_key(Key { t: 0.0, v: from, ease: Ease::EaseInOut });
+        track.set_key(Key { t: p.duration, v: to, ease: Ease::EaseInOut });
+        track
+    };
+    let mut c = Camera::default();
+    match shot {
+        Shot::In => c.zoom = move_(1.0, 1.35),
+        Shot::Out => c.zoom = move_(1.35, 1.0),
+        Shot::Side => {
+            let far = p.width as f32 * 0.06;
+            (c.x, c.zoom) = (move_(-far, far), Track::fixed(1.15));
+        }
+        Shot::Orbit => (c.turn, c.zoom) = (move_(-9.0, 9.0), Track::fixed(1.14)),
+    }
+    c
+}
+
+/// A small scene with depth, to show what a movement does.
+pub fn scene(shot: Shot) -> Project {
+    let mut p = Project { width: 320, height: 200, background: "#1b2740".into(), duration: 3.0, ..Project::default() };
+    let far = studio_core::space::distance(320, 200);
+    let shape = |shape, width: f32, height: f32, color: &str| Content::Shape {
+        kind: shape,
+        width,
+        height,
+        color: color.into(),
+    };
+    let parts = [
+        (Content::Ellipse { width: 150.0, height: 150.0, color: "#ffb259".into() }, 215.0, 75.0, 0.9),
+        (shape(ShapeKind::Triangle, 420.0, 230.0, "#3d5a8c"), 90.0, 130.0, 0.5),
+        (shape(ShapeKind::Triangle, 260.0, 150.0, "#5d86c4"), 250.0, 150.0, 0.0),
+        (Content::Ellipse { width: 60.0, height: 60.0, color: "#ff6b4a".into() }, 130.0, 140.0, -0.35),
+    ];
+    for (content, x, y, z) in parts {
+        let layer = LayerSpec { content, x: Some(x), y: Some(y), ..LayerSpec::default() };
+        if let Ok(Some(id)) = apply(&mut p, Command::AddLayer { layer }) {
+            let _ = apply(&mut p, Command::Set { id, prop: Prop::Z, value: z * far });
+        }
+    }
+    p.camera = Some(camera(shot, &p));
+    p
+}
+
 pub fn particle(k: ParticleKind) -> &'static str {
     match k {
         ParticleKind::Snow => t("ثلج", "Snow"),

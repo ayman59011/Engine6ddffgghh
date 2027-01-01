@@ -423,3 +423,45 @@ fn particles_depend_on_the_moment_alone() {
         assert!(frame(&mut r, &none, 0.5).chunks(4).all(|c| c[..3] == [0, 0, 0]), "{kind:?}");
     }
 }
+
+#[test]
+fn depth_and_the_camera_draw_where_they_are_computed() {
+    let mut p = Project { width: 400, height: 300, background: "#000000".into(), ..Project::default() };
+    let id = add(&mut p, Content::Rect { width: 120.0, height: 90.0, color: "#ffffff".into(), radius: 0.0 });
+    let set = |p: &mut Project, prop, value| apply(p, Command::Set { id, prop, value }).unwrap();
+    set(&mut p, Prop::X, 170.0);
+    set(&mut p, Prop::Rotation, 20.0);
+    let mut r = Renderer::new(".");
+    let flat = r.frame(&p, 0.0, 1.0).unwrap();
+    // A camera that looks straight at it changes nothing that can be seen.
+    apply(&mut p, Command::SetCamera { camera: Some(Camera::default()) }).unwrap();
+    let same = r.frame(&p, 0.0, 1.0).unwrap();
+    assert!(flat.data().iter().zip(same.data()).all(|(a, b)| a.abs_diff(*b) <= 2));
+
+    set(&mut p, Prop::TiltY, 50.0);
+    set(&mut p, Prop::TiltX, -25.0);
+    set(&mut p, Prop::Z, -60.0);
+    let mut camera = Camera::default();
+    (camera.turn.value, camera.zoom.value, camera.x.value) = (15.0, 1.3, 20.0);
+    apply(&mut p, Command::SetCamera { camera: Some(camera) }).unwrap();
+    for zoom in [1.0, 0.5] {
+        let frame = r.frame(&p, 0.0, zoom).unwrap();
+        let plane = Plane::of(&p, &p.layers[0], 0.0).unwrap();
+        // A little inside each edge it is white, and a little outside nothing is there.
+        let lit = |u: f32, v: f32| {
+            let [x, y] = plane.to_canvas([u, v]).unwrap();
+            frame.pixel((x * zoom) as u32, (y * zoom) as u32).unwrap().red()
+        };
+        for (u, v) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 0.0)] {
+            assert_eq!(lit(u * 54.0, v * 39.0), 255, "{u} {v} at {zoom}");
+            assert_eq!(lit(u * 66.0, v * 51.0), 0, "{u} {v} at {zoom}");
+        }
+    }
+    // Close enough to pass the camera, what is still in front of it is drawn.
+    set(&mut p, Prop::TiltY, 85.0);
+    set(&mut p, Prop::Scale, 12.0);
+    r.frame(&p, 0.0, 1.0).unwrap();
+    // A project from before has neither depth nor camera.
+    let old = serde_json::to_string(&Project::default()).unwrap();
+    assert!(!old.contains("camera") && serde_json::from_str::<Project>(&old).unwrap().camera.is_none());
+}

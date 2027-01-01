@@ -6,34 +6,38 @@ use studio_core::*;
 /// Layers that cover the whole canvas for as long as they show, or just fit inside it, with their natural size.
 pub type Covering = Vec<(u64, (f32, f32))>;
 
-/// Whether a picture of this size covers a canvas at every moment that matters, when the layer is
+/// Whether a picture of this size covers a canvas at every moment that matters, when everything is
 /// drawn `k` times as large around the middle of the canvas. `slack` is how many pixels may be missing.
-fn covers(l: &Layer, (pw, ph): (f32, f32), old: (f32, f32), new: (f32, f32), k: f32, slack: f32) -> bool {
-    let keys = [&l.x, &l.y, &l.scale, &l.rotation].into_iter().flat_map(|t| t.keys.iter().map(|k| k.t));
-    let times = [l.start, l.end].into_iter().chain(keys.filter(|t| *t > l.start && *t < l.end));
+fn covers(p: &Project, l: &Layer, (pw, ph): (f32, f32), new: (f32, f32), k: f32, slack: f32) -> bool {
+    let old = (p.width as f32, p.height as f32);
+    let camera = p.camera.iter().flat_map(|c| CameraProp::ALL.map(|prop| c.track(prop)));
+    let tracks = [&l.x, &l.y, &l.scale, &l.rotation, &l.z, &l.tilt_x, &l.tilt_y].into_iter().chain(camera);
+    let keys = tracks.flat_map(|t| t.keys.iter().map(|k| k.t)).filter(|t| *t > l.start && *t < l.end);
     // Halfway between two keys a turning picture can be at its narrowest.
-    let mut times: Vec<f32> = times.collect();
+    let mut times: Vec<f32> = [l.start, l.end].into_iter().chain(keys).collect();
     times.sort_by(f32::total_cmp);
     let middles: Vec<f32> = times.windows(2).map(|w| (w[0] + w[1]) / 2.0).collect();
     times.extend(middles);
     times.into_iter().all(|t| {
-        let size = l.scale.at(t).abs() * k;
-        let (x, y) = ((l.x.at(t) - old.0 / 2.0) * k, (l.y.at(t) - old.1 / 2.0) * k);
-        let (sin, cos) = l.rotation.at(t).to_radians().sin_cos();
-        let (reach_x, reach_y) = (pw / 2.0 * size + slack, ph / 2.0 * size + slack);
-        [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].iter().all(|(a, b)| {
-            let (dx, dy) = (a * new.0 / 2.0 - x, b * new.1 / 2.0 - y);
-            (dx * cos + dy * sin).abs() <= reach_x && (dy * cos - dx * sin).abs() <= reach_y
+        let Some(plane) = Plane::of(p, l, t) else { return false };
+        [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].iter().all(|(a, b)| {
+            let corner = [old.0 / 2.0 + a * new.0 / k, old.1 / 2.0 + b * new.1 / k];
+            plane.to_layer(corner).is_some_and(|at| {
+                let slack = slack / (plane.scale_at(at) * k).max(1e-4);
+                at[0].abs() <= pw / 2.0 + slack && at[1].abs() <= ph / 2.0 + slack
+            })
         })
     })
 }
 
 /// How many times as large a still picture in the middle of a canvas can be and stay inside it.
-fn room(l: &Layer, (pw, ph): (f32, f32), old: (f32, f32), new: (f32, f32)) -> Option<f32> {
+fn room(p: &Project, l: &Layer, (pw, ph): (f32, f32), new: (f32, f32)) -> Option<f32> {
+    let old = (p.width as f32, p.height as f32);
     let still = [&l.x, &l.y, &l.scale, &l.rotation].iter().all(|t| t.keys.is_empty());
     let middle = (l.x.value - old.0 / 2.0).abs() < 2.0 && (l.y.value - old.1 / 2.0).abs() < 2.0;
     let size = l.scale.value.abs();
-    (still && middle && l.rotation.value == 0.0 && size > 0.0).then(|| (new.0 / (pw * size)).min(new.1 / (ph * size)))
+    (!p.in_space(l) && still && middle && l.rotation.value == 0.0 && size > 0.0)
+        .then(|| (new.0 / (pw * size)).min(new.1 / (ph * size)))
 }
 
 impl Renderer {
@@ -51,8 +55,8 @@ impl Renderer {
             // A smaller picture is enough to know the size, give or take a pixel.
             let Some((_, size, _)) = self.look(p, l, l.start, 0.5)? else { continue };
             let picture = !matches!(l.content, Content::Rect { .. } | Content::Particles(_));
-            let fits = picture && room(l, size, canvas, canvas).is_some_and(|k| (k - 1.0).abs() < 0.01);
-            if fits || covers(l, size, canvas, canvas, 1.0, 2.0) {
+            let fits = picture && room(p, l, size, canvas).is_some_and(|k| (k - 1.0).abs() < 0.01);
+            if fits || covers(p, l, size, canvas, 1.0, 2.0) {
                 found.push((l.id, size));
             }
         }
@@ -69,13 +73,13 @@ pub fn resized(p: &Project, (width, height): (u32, u32), covering: &Covering) ->
     let (x, y) = (new.0 / old.0, new.1 / old.1);
     for (id, size) in covering {
         let (Some(from), Some(to)) = (p.layer(*id), out.layers.iter_mut().find(|l| l.id == *id)) else { continue };
-        let inside = if covers(from, *size, old, old, 1.0, 2.0) { None } else { room(from, *size, old, new) };
+        let inside = if covers(p, from, *size, old, 1.0, 2.0) { None } else { room(p, from, *size, new) };
         let k = inside.unwrap_or_else(|| {
             // Only as large as it must be to cover the canvas, so that little is cut off.
             let (mut low, mut high) = (x.min(y), x.max(y));
             for _ in 0..20 {
                 let middle = (low + high) / 2.0;
-                if covers(from, *size, old, new, middle, -1.0) {
+                if covers(p, from, *size, new, middle, -1.0) {
                     high = middle;
                 } else {
                     low = middle;

@@ -70,24 +70,41 @@ struct Held {
 /// Where the picture of a layer lies on screen.
 #[derive(Clone, Copy)]
 pub struct Lay {
-    centre: Pos2,
-    /// Size on screen of the part that is left by the crop, negative when flipped.
+    plane: Plane,
+    /// The canvas on screen: its corner and how large it is.
+    corner: Pos2,
+    fit: f32,
+    /// Natural size of the part that is left by the crop.
     size: egui::Vec2,
-    turn: egui::emath::Rot2,
     crop: Crop,
 }
 
 impl Lay {
-    pub fn to_screen(self, [x, y]: [f32; 2]) -> Pos2 {
+    /// From the middle of what the crop leaves, in pixels.
+    fn own(self, [x, y]: [f32; 2]) -> [f32; 2] {
         let c = self.crop;
         let inside = vec2((x - c.left) / (1.0 - c.left - c.right), (y - c.top) / (1.0 - c.top - c.bottom));
-        self.centre + self.turn * ((inside - vec2(0.5, 0.5)) * self.size)
+        ((inside - vec2(0.5, 0.5)) * self.size).into()
+    }
+
+    pub fn to_screen(self, at: [f32; 2]) -> Pos2 {
+        // What is behind the camera is put far outside the window.
+        let on = self.plane.to_canvas(self.own(at)).unwrap_or([-1e5, -1e5]);
+        self.corner + egui::Vec2::from(on) * self.fit
     }
 
     pub fn to_layer(self, p: Pos2) -> [f32; 2] {
+        let on = (p - self.corner) / self.fit;
+        let inside =
+            egui::Vec2::from(self.plane.to_layer(on.into()).unwrap_or([1e5, 1e5])) / self.size + vec2(0.5, 0.5);
         let c = self.crop;
-        let inside = self.turn.inverse() * (p - self.centre) / self.size + vec2(0.5, 0.5);
         [c.left + inside.x * (1.0 - c.left - c.right), c.top + inside.y * (1.0 - c.top - c.bottom)]
+    }
+
+    /// How wide the whole picture is on screen, as large as it is there.
+    fn whole_width(self, at: [f32; 2]) -> f32 {
+        let c = self.crop;
+        self.plane.scale_at(self.own(at)) * self.fit * self.size.x / (1.0 - c.left - c.right)
     }
 }
 
@@ -135,15 +152,9 @@ fn dot(painter: &egui::Painter, p: Pos2, strong: bool) {
 impl App {
     pub(super) fn lay(&self, l: &Layer, rect: Rect, fit: f32) -> Option<Lay> {
         let (w, h) = self.worker.size_of(l.id)?;
-        let t = self.time;
-        let side = |flip: bool| l.scale.at(t) * fit * if flip { -1.0 } else { 1.0 };
-        let size = vec2(w * side(l.flip_x), h * side(l.flip_y));
-        (size.x != 0.0 && size.y != 0.0).then(|| Lay {
-            centre: rect.min + vec2(l.x.at(t), l.y.at(t)) * fit,
-            size,
-            turn: egui::emath::Rot2::from_angle(l.rotation.at(t).to_radians()),
-            crop: l.crop,
-        })
+        let plane = Plane::of(&self.project, l, self.time)?;
+        let seen = l.scale.at(self.time) != 0.0 && w > 0.0 && h > 0.0;
+        seen.then_some(Lay { plane, corner: rect.min, fit, size: vec2(w, h), crop: l.crop })
     }
 
     /// Takes a tool for the selected layer, or puts it away.
@@ -365,7 +376,7 @@ impl App {
             let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
             let mut few = outline::simplify(&screen, 0.7);
             few.truncate(4000);
-            let whole = lay.size.x.abs() / (1.0 - l.crop.left - l.crop.right);
+            let whole = lay.whole_width(line[line.len() / 2]);
             let mut erased = l.erased.clone();
             erased.push(Wipe {
                 points: few.into_iter().map(|p| lay.to_layer(p.into())).collect(),
@@ -720,17 +731,18 @@ mod tests {
 
     #[test]
     fn screen_and_layer_places_match() {
+        let mut l = Layer { flip_x: true, ..Layer::default() };
+        (l.x.value, l.y.value, l.rotation.value, l.tilt_y.value, l.z.value) = (300.0, 200.0, 40.0, 25.0, 90.0);
         let lay = Lay {
-            centre: pos2(200.0, 100.0),
-            size: vec2(-160.0, 90.0),
-            turn: egui::emath::Rot2::from_angle(0.7),
+            plane: Plane::of(&Project::default(), &l, 0.0).unwrap(),
+            corner: pos2(20.0, 10.0),
+            fit: 0.5,
+            size: vec2(160.0, 90.0),
             crop: Crop { left: 0.2, top: 0.1, right: 0.0, bottom: 0.3 },
         };
-        // The middle of what the crop leaves is in the middle.
-        assert!(lay.to_screen([0.6, 0.4]).distance(lay.centre) < 1e-3);
         for p in [[0.0, 0.0], [1.3, -0.2], [0.5, 0.9]] {
             let [x, y] = lay.to_layer(lay.to_screen(p));
-            assert!((x - p[0]).abs() < 1e-5 && (y - p[1]).abs() < 1e-5);
+            assert!((x - p[0]).abs() < 1e-4 && (y - p[1]).abs() < 1e-4);
         }
         let square = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
         assert!(inside(pos2(5.0, 5.0), &square) && !inside(pos2(15.0, 5.0), &square));

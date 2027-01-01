@@ -30,6 +30,78 @@ pub fn text_field(id: u64) -> Id {
 /// Blur behind people, to start with.
 const BLUR: f32 = 24.0;
 
+/// What was done to a value that can have keyframes.
+enum Turn {
+    Key(Key),
+    /// The keyframe at this moment was taken away.
+    Off(f32),
+    /// Another value, and the keyframe that holds it if the value is animated.
+    Value(f32, Option<Key>),
+}
+
+/// Puts a layer at another distance while its size and place stay as they look.
+fn set_apart(p: &Project, l: &Layer, z: f32) -> Vec<Command> {
+    let id = l.id;
+    let mut moved = l.clone();
+    moved.z = Track::fixed(z);
+    let at = |t: f32| {
+        let (old, new) = (Plane::ground(p, l, t)?, Plane::ground(p, &moved, t)?);
+        let place = [l.x.at(t), l.y.at(t)];
+        let next = new.to_layer(old.to_canvas(place)?)?;
+        Some((next, old.scale_at(place) / new.scale_at(next).max(1e-4)))
+    };
+    let set = |prop: Prop, value: &dyn Fn(f32, [f32; 2], f32) -> f32| {
+        let track = l.track(prop);
+        let one = |t: f32, v: f32| at(t).map_or(v, |(place, k)| value(v, place, k));
+        if track.keys.is_empty() {
+            return Command::Set { id, prop, value: one(l.start, track.value) };
+        }
+        Command::SetKeyframes { id, prop, keys: track.keys.iter().map(|k| Key { v: one(k.t, k.v), ..*k }).collect() }
+    };
+    vec![
+        set(Prop::Scale, &|v, _, k| v * k),
+        set(Prop::X, &|_, place, _| place[0]),
+        set(Prop::Y, &|_, place, _| place[1]),
+        Command::Set { id, prop: Prop::Z, value: z },
+    ]
+}
+
+/// A value with the switch for a keyframe in front of it. `unit` is how many times the value what is shown is.
+fn key_row(
+    ui: &mut Ui,
+    track: &Track,
+    (now, fps): (f32, u32),
+    name: &str,
+    (lo, hi, usual): (f32, f32, f32),
+    unit: f32,
+    sign: &str,
+) -> Option<Turn> {
+    let here = track.keys.iter().find(|k| (k.t - now).abs() < 0.5 / fps as f32).copied();
+    let mut value = track.at(now) * unit;
+    row(ui, 26.0, |ui| {
+        let about = Tip(
+            t("مفتاح حركة", "Keyframe"),
+            t(
+                "ثبّت القيمة هنا، ثم انتقل إلى وقت آخر وغيّرها لتتحرك بينهما",
+                "Fixes the value here. Move in time and change it to animate between the two",
+            ),
+            "K",
+        );
+        let icon = icon_sized(ui, icons::KEY, 20.0, here.is_some(), about);
+        if track.keys.len() > 1 && here.is_none() {
+            // Hollow next to a filled one: the value is between keyframes.
+            ui.painter().circle_filled(icon.rect.center(), 2.0, KEY);
+        }
+        let changed = number(ui, name, &mut value, lo..=hi, usual, sign);
+        let fresh = Key { t: now, v: value / unit, ease: Ease::default() };
+        if icon.clicked() {
+            return Some(here.map_or(Turn::Key(fresh), |k| Turn::Off(k.t)));
+        }
+        let key = here.map_or(fresh, |k| Key { v: value / unit, ..k });
+        changed.then_some(Turn::Value(value / unit, (!track.keys.is_empty()).then_some(key)))
+    })
+}
+
 impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
         egui::Frame::new().inner_margin(12.0).show(ui, |ui| {
@@ -165,6 +237,7 @@ impl App {
                 self.change(files::duration(end));
             }
         }
+        self.camera(ui);
     }
 
     fn basic(&mut self, ui: &mut Ui, l: &Layer) {
@@ -264,44 +337,120 @@ impl App {
         unit: f32,
         sign: &str,
     ) {
-        let track = l.track(prop);
-        let now = self.time;
-        let here = track.keys.iter().find(|k| (k.t - now).abs() < 0.5 / self.project.fps as f32).copied();
-        let mut value = track.at(now) * unit;
-        let (lo, hi, usual) = limits;
-        row(ui, 26.0, |ui| {
-            let about = Tip(
-                t("مفتاح حركة", "Keyframe"),
+        let (id, now) = (l.id, self.time);
+        let command = match key_row(ui, l.track(prop), (now, self.project.fps), name, limits, unit, sign) {
+            None => return,
+            Some(Turn::Off(t)) => Command::RemoveKeyframe { id, prop, t },
+            Some(Turn::Key(k)) => Command::Keyframe { id, prop, t: k.t, value: k.v, ease: k.ease },
+            Some(Turn::Value(value, key)) => match (super::shift_path(l, prop, now, value), key) {
+                (Some(whole), _) => whole,
+                (None, None) => Command::Set { id, prop, value },
+                (None, Some(k)) => Command::Keyframe { id, prop, t: k.t, value, ease: k.ease },
+            },
+        };
+        self.change(command);
+    }
+
+    fn depth(&mut self, ui: &mut Ui, l: &Layer) {
+        let used = Prop::DEPTH.iter().any(|p| *l.track(*p) != Track::fixed(0.0)) || l.pinned;
+        section(ui, t("العمق", "Depth"), used || self.project.camera.is_some(), |ui| {
+            hint(
+                ui,
                 t(
-                    "ثبّت القيمة هنا، ثم انتقل إلى وقت آخر وغيّرها لتتحرك بينهما",
-                    "Fixes the value here. Move in time and change it to animate between the two",
+                    "البعيد يتحرك أقل من القريب عندما تتحرك الكاميرا. الكاميرا في صفحة المشروع",
+                    "Far clips move less than near ones with the camera, which is on the project page",
                 ),
-                "K",
             );
-            let icon = icon_sized(ui, icons::KEY, 20.0, here.is_some(), about);
-            if icon.clicked() {
-                self.change(match here {
-                    Some(k) => Command::RemoveKeyframe { id: l.id, prop, t: k.t },
-                    None => Command::Keyframe { id: l.id, prop, t: now, value: value / unit, ease: Ease::default() },
-                });
-            } else if track.keys.len() > 1 && here.is_none() {
-                // Hollow next to a filled one: the value is between keyframes.
-                ui.painter().circle_filled(icon.rect.center(), 2.0, KEY);
+            let usual = studio_core::space::distance(self.project.width, self.project.height);
+            let now = l.z.at(self.time) / usual;
+            let steps = [(0.8, t("بعيد", "Far")), (0.0, t("عادي", "Usual")), (-0.35, t("قريب", "Near"))];
+            let mut step = steps.iter().map(|s| s.0).find(|z| (z - now).abs() < 0.01).unwrap_or(f32::NAN);
+            if segmented(ui, &mut step, &steps) {
+                let commands = set_apart(&self.project, l, step * usual);
+                self.change_all(commands);
             }
-            if number(ui, name, &mut value, lo..=hi, usual, sign) {
-                let value = value / unit;
-                if let Some(whole) = super::shift_path(l, prop, now, value) {
-                    self.change(whole);
-                    return;
-                }
-                self.change(if track.keys.is_empty() {
-                    Command::Set { id: l.id, prop, value }
-                } else {
-                    let t = here.map_or(now, |k| k.t);
-                    Command::Keyframe { id: l.id, prop, t, value, ease: here.map_or(Ease::default(), |k| k.ease) }
-                });
+            self.track(ui, l, Prop::Z, t("البعد", "Distance"), (-80.0, 300.0, 0.0), 100.0 / usual, "%");
+            self.track(ui, l, Prop::TiltY, t("ميل أفقي", "Turn sideways"), (-80.0, 80.0, 0.0), 1.0, "°");
+            self.track(ui, l, Prop::TiltX, t("ميل عمودي", "Lean back"), (-80.0, 80.0, 0.0), 1.0, "°");
+            let mut pinned = l.pinned;
+            if switch(ui, t("ثابت على الشاشة", "Stays on the screen"), &mut pinned) {
+                self.flag(l.id, Flags { pinned: Some(pinned), ..Flags::default() });
+            }
+            hint(ui, t("للعناوين: لا تحرّكها الكاميرا", "For titles: the camera does not move it"));
+        });
+    }
+
+    fn camera(&mut self, ui: &mut Ui) {
+        section(ui, t("الكاميرا", "Camera"), true, |ui| {
+            let Some(camera) = self.project.camera.clone() else {
+                hint(
+                    ui,
+                    t(
+                        "حركة جاهزة للفيديو كله. غيّر «العمق» في صفحة الحركة لكل مقطع ليظهر البعد بينها",
+                        "A ready movement for the whole video. Set Depth on each clip's Motion page to set them apart",
+                    ),
+                );
+                return self.shots(ui);
+            };
+            self.shots(ui);
+            let wide = self.project.width.max(self.project.height) as f32;
+            let rows = [
+                (CameraProp::Zoom, t("القرب", "Closeness"), (10.0, 400.0, 100.0), 100.0, "%"),
+                (CameraProp::X, t("يمين ويسار", "Left and right"), (-50.0, 50.0, 0.0), 100.0 / wide, "%"),
+                (CameraProp::Y, t("أعلى وأسفل", "Up and down"), (-50.0, 50.0, 0.0), 100.0 / wide, "%"),
+                (CameraProp::Turn, t("التفاف أفقي", "Turn sideways"), (-60.0, 60.0, 0.0), 1.0, "°"),
+                (CameraProp::Tilt, t("التفاف عمودي", "Turn up and down"), (-60.0, 60.0, 0.0), 1.0, "°"),
+                (CameraProp::Roll, t("إمالة", "Roll"), (-180.0, 180.0, 0.0), 1.0, "°"),
+            ];
+            for (prop, name, limits, unit, sign) in rows {
+                let at = (self.time, self.project.fps);
+                let Some(turn) = key_row(ui, camera.track(prop), at, name, limits, unit, sign) else { continue };
+                let mut next = camera.clone();
+                let command = match turn {
+                    Turn::Key(k) | Turn::Value(_, Some(k)) => {
+                        Command::CameraKeyframe { prop, t: k.t, value: k.v, ease: k.ease }
+                    }
+                    Turn::Off(t) => {
+                        next.track_mut(prop).keys.retain(|k| (k.t - t).abs() > 1e-3);
+                        Command::SetCamera { camera: Some(next) }
+                    }
+                    Turn::Value(value, None) => {
+                        *next.track_mut(prop) = Track::fixed(value);
+                        Command::SetCamera { camera: Some(next) }
+                    }
+                };
+                self.change(command);
+            }
+            let about = Tip(
+                t("إزالة الكاميرا", "Remove the camera"),
+                t("يعود الفيديو كما كان. عمق المقاطع يبقى", "The video is as before. The clips keep their depth"),
+                "",
+            );
+            let width = ui.available_width();
+            if button(ui, Some(icons::DELETE), t("أزل الكاميرا", "Remove the camera"), false, width, about).clicked()
+            {
+                self.change(Command::SetCamera { camera: None });
             }
         });
+    }
+
+    fn shots(&mut self, ui: &mut Ui) {
+        let all = catalog::shots();
+        let mut pick = None;
+        grid(ui, all.len(), 110.0, 88.0, |ui, i, rect, response| {
+            let (shot, name) = all[i];
+            let playing = response.hovered();
+            let key = format!("shot:{shot:?}");
+            let picture = self.thumbs.design(ui.ctx(), &key, 2.2, playing, || catalog::scene(shot));
+            card(ui, rect, &response, picture, name, false);
+            if response.clicked() {
+                pick = Some(shot);
+            }
+        });
+        if let Some(shot) = pick {
+            let camera = catalog::camera(shot, &self.project);
+            self.change(Command::SetCamera { camera: Some(camera) });
+        }
     }
 
     fn content(&mut self, ui: &mut Ui, l: &Layer) {
@@ -816,6 +965,7 @@ impl App {
         if video && !marking {
             section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
         }
+        self.depth(ui, l);
         section(ui, t("مفاتيح الحركة", "Keyframes"), true, |ui| {
             let count: usize = Prop::ALL.iter().map(|p| l.track(*p).keys.len()).sum();
             if count == 0 {
@@ -1113,4 +1263,29 @@ fn ease_graph(ui: &mut Ui, ease: &mut Ease) -> bool {
     (handles[i * 2], handles[i * 2 + 1]) = (x, (y * 2.0 - 0.5).clamp(-0.5, 1.5));
     *ease = Ease::Curve(handles);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layer_set_apart_looks_the_same_at_first() {
+        let mut p = Project::default();
+        let id = apply(&mut p, Command::AddLayer { layer: LayerSpec::default() }).unwrap().unwrap();
+        apply(&mut p, Command::Set { id, prop: Prop::X, value: 300.0 }).unwrap();
+        let camera = Some(catalog::camera(catalog::Shot::Orbit, &p));
+        apply(&mut p, Command::SetCamera { camera }).unwrap();
+        let look = |p: &Project| {
+            let plane = Plane::of(p, &p.layers[0], 0.0).unwrap();
+            (plane.to_canvas([0.0, 0.0]).unwrap(), plane.scale_at([0.0, 0.0]))
+        };
+        let before = look(&p);
+        for c in set_apart(&p, &p.layers[0].clone(), 900.0) {
+            apply(&mut p, c).unwrap();
+        }
+        let after = look(&p);
+        assert!(p.layers[0].z.value == 900.0 && p.layers[0].scale.value > 1.2);
+        assert!((0..2).all(|i| (before.0[i] - after.0[i]).abs() < 0.1) && (before.1 / after.1 - 1.0).abs() < 0.01);
+    }
 }

@@ -10,6 +10,7 @@ pub mod media;
 mod particles;
 mod shapes;
 mod sizes;
+mod space;
 pub mod steady;
 mod stretch;
 mod style;
@@ -149,12 +150,6 @@ impl Renderer {
             if opacity <= 0.0 || scale.abs() < 1e-3 {
                 continue;
             }
-            let side = |flip: bool| if flip { -scale } else { scale } / density;
-            let transform = Transform::from_translate(-(source.width() as f32) / 2.0, -(source.height() as f32) / 2.0)
-                .post_scale(side(layer.flip_x), side(layer.flip_y))
-                .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
-                .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
-                .post_scale(zoom, zoom);
             let paint = PixmapPaint {
                 opacity,
                 blend_mode: match layer.blend {
@@ -166,6 +161,25 @@ impl Renderer {
                 },
                 quality: FilterQuality::Bilinear,
             };
+            if p.in_space(layer) {
+                let pose = Pose {
+                    x: layer.x.at(t) + dx,
+                    y: layer.y.at(t) + dy,
+                    scale,
+                    rotation: layer.rotation.at(t) + sway.turn + enter.turn - exit.turn,
+                    ..Pose::of(layer, t)
+                };
+                if let Some(plane) = Plane::new(p, layer, &pose, t) {
+                    space::draw(&mut canvas, &source, &paint, &plane, density, zoom);
+                }
+                continue;
+            }
+            let side = |flip: bool| if flip { -scale } else { scale } / density;
+            let transform = Transform::from_translate(-(source.width() as f32) / 2.0, -(source.height() as f32) / 2.0)
+                .post_scale(side(layer.flip_x), side(layer.flip_y))
+                .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
+                .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
+                .post_scale(zoom, zoom);
             draw(&mut canvas, source.as_ref().as_ref(), &paint, transform);
         }
         Ok(canvas)
@@ -206,7 +220,7 @@ impl Renderer {
         match &layer.content {
             Content::Audio { .. } => return Ok(None),
             Content::Image { path } | Content::Video { path, .. } => {
-                let needed = zoom * largest_scale(layer);
+                let needed = zoom * largest_scale(layer) * p.nearest(layer);
                 while key.density > 0.1 && key.density / 2.0 >= needed {
                     key.density /= 2.0;
                 }
@@ -216,7 +230,7 @@ impl Renderer {
                 }
             }
             Content::Particles(_) => {
-                let needed = zoom * largest_scale(layer);
+                let needed = zoom * largest_scale(layer) * p.nearest(layer);
                 while key.density > 0.1 && key.density / 2.0 >= needed {
                     key.density /= 2.0;
                 }

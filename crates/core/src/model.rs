@@ -1,6 +1,7 @@
 use crate::curve::Curve;
 use crate::outline::Outline;
 use crate::pace::{self, Pace};
+use crate::space::Camera;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,9 @@ pub struct Project {
     /// Files in the library, used or not.
     #[serde(default)]
     pub media: Vec<String>,
+    /// Without one, layers are seen straight from the front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
     pub next_id: u64,
 }
 
@@ -37,6 +41,7 @@ impl Default for Project {
             background: "#101018".into(),
             layers: Vec::new(),
             media: Vec::new(),
+            camera: None,
             next_id: 1,
         }
     }
@@ -84,6 +89,15 @@ pub struct Layer {
     pub opacity: Track,
     /// Multiplies the loudness of video and audio.
     pub volume: Track,
+    /// How much further from the camera than the canvas, in pixels; below 0 is nearer. The order of
+    /// drawing stays that of the rows.
+    pub z: Track,
+    /// Degrees. Above 0 the top leans away.
+    pub tilt_x: Track,
+    /// Degrees. Above 0 the right side turns away.
+    pub tilt_y: Track,
+    /// Stays in its place on the screen while the camera moves, as titles often do.
+    pub pinned: bool,
     pub flip_x: bool,
     pub flip_y: bool,
     pub blend: Blend,
@@ -139,6 +153,10 @@ impl Default for Layer {
             rotation: Track::fixed(0.0),
             opacity: Track::fixed(1.0),
             volume: Track::fixed(1.0),
+            z: Track::fixed(0.0),
+            tilt_x: Track::fixed(0.0),
+            tilt_y: Track::fixed(0.0),
+            pinned: false,
             flip_x: false,
             flip_y: false,
             blend: Blend::Normal,
@@ -470,6 +488,9 @@ impl Layer {
             Prop::Rotation => &self.rotation,
             Prop::Opacity => &self.opacity,
             Prop::Volume => &self.volume,
+            Prop::Z => &self.z,
+            Prop::TiltX => &self.tilt_x,
+            Prop::TiltY => &self.tilt_y,
         }
     }
     pub fn track_mut(&mut self, p: Prop) -> &mut Track {
@@ -480,6 +501,9 @@ impl Layer {
             Prop::Rotation => &mut self.rotation,
             Prop::Opacity => &mut self.opacity,
             Prop::Volume => &mut self.volume,
+            Prop::Z => &mut self.z,
+            Prop::TiltX => &mut self.tilt_x,
+            Prop::TiltY => &mut self.tilt_y,
         }
     }
 }
@@ -763,10 +787,19 @@ pub enum Prop {
     Opacity,
     /// Multiplies the loudness of video and audio.
     Volume,
+    /// Pixels further from the camera; below 0 is nearer. Far layers look smaller and move less with the camera.
+    Z,
+    /// Degrees. Above 0 the top leans away.
+    TiltX,
+    /// Degrees. Above 0 the right side turns away.
+    TiltY,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 6] = [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity, Prop::Volume];
+    pub const ALL: [Prop; 9] =
+        [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity, Prop::Volume, Prop::Z, Prop::TiltX, Prop::TiltY];
+    /// Those that only matter with depth.
+    pub const DEPTH: [Prop; 3] = [Prop::Z, Prop::TiltX, Prop::TiltY];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -828,7 +861,7 @@ pub struct Key {
 }
 
 /// A value that is constant, or animated once it has keys.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Track {
     pub value: f32,
     #[serde(default)]

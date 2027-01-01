@@ -225,7 +225,8 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetErased { id, .. }
         | Command::SetCutout { id, cutout: Some(_) }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
-        Command::SetCanvas { .. } => Some(format!("{kind:?}")),
+        Command::SetCanvas { .. } | Command::SetCamera { .. } => Some(format!("{kind:?}")),
+        Command::CameraKeyframe { prop, t, .. } => Some(format!("{kind:?}{prop:?}{t}")),
         _ => None,
     }
 }
@@ -873,7 +874,11 @@ impl App {
     fn add_keys(&mut self) {
         let Some(l) = self.current().cloned() else { return };
         let t = self.time;
-        let props: &[Prop] = if matches!(l.content, Content::Audio { .. }) { &[Prop::Volume] } else { &Prop::ALL[..5] };
+        let sound = matches!(l.content, Content::Audio { .. });
+        let mut props = if sound { vec![Prop::Volume] } else { Prop::ALL[..5].to_vec() };
+        // Depth too, once it is used.
+        let used = |p: &Prop| !sound && *l.track(*p) != Track::fixed(0.0);
+        props.extend(Prop::DEPTH.into_iter().filter(used));
         let key = |p: &Prop| {
             let track = l.track(*p);
             let ease = track.keys.iter().rev().find(|k| k.t <= t).map_or(Ease::default(), |k| k.ease);

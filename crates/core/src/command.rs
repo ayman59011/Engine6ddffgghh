@@ -28,6 +28,8 @@ pub struct Flags {
     pub flip_y: Option<bool>,
     /// Video and audio only.
     pub reverse: Option<bool>,
+    /// Stays in its place on the screen while the camera moves.
+    pub pinned: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -104,6 +106,20 @@ pub enum Command {
     SetEffects {
         id: u64,
         effects: Vec<Effect>,
+    },
+    /// A camera over the whole project. Near layers (z below 0) move more than far ones (z above 0) when it
+    /// moves. What is left out of it is as usual. Leave `camera` out to remove it.
+    SetCamera {
+        camera: Option<Camera>,
+    },
+    /// Adds the camera if there is none.
+    CameraKeyframe {
+        prop: CameraProp,
+        /// Seconds on the project timeline.
+        t: f32,
+        value: f32,
+        #[serde(default)]
+        ease: Ease,
     },
     /// Cuts a layer in two at `t` seconds. The new id is the part after the cut.
     Split {
@@ -456,6 +472,23 @@ fn check_key(k: Key) -> Result<Key, String> {
     Ok(Key { t: k.t.max(0.0), ..k })
 }
 
+impl Camera {
+    fn checked(mut self) -> Result<Self, String> {
+        for prop in CameraProp::ALL {
+            let track = self.track_mut(prop);
+            finite(track.value, "value")?;
+            for key in std::mem::take(&mut track.keys) {
+                track.set_key(check_key(key)?);
+            }
+            let fine = |v: f32| prop != CameraProp::Zoom || (0.1..=10.0).contains(&v);
+            if !fine(track.value) || !track.keys.iter().all(|k| fine(k.v)) {
+                return Err("the camera's zoom is 0.1 to 10".into());
+            }
+        }
+        Ok(self)
+    }
+}
+
 /// Moves a layer in time together with its animation.
 fn shift(l: &mut Layer, by: f32) {
     l.start += by;
@@ -640,6 +673,14 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             p.layers[i].effects = effects;
         }
+        Command::SetCamera { camera } => {
+            p.camera = camera.map(|c| c.checked()).transpose()?;
+        }
+        Command::CameraKeyframe { prop, t, value, ease } => {
+            let mut camera = p.camera.clone().unwrap_or_default();
+            camera.track_mut(prop).set_key(check_key(Key { t, v: value, ease })?);
+            p.camera = Some(camera.checked()?);
+        }
         Command::Split { id, t } => {
             let i = index_of(p, id)?;
             return split(p, i, t).map(Some);
@@ -766,6 +807,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             l.flip_x = flags.flip_x.unwrap_or(l.flip_x);
             l.flip_y = flags.flip_y.unwrap_or(l.flip_y);
             l.reverse = flags.reverse.unwrap_or(l.reverse);
+            l.pinned = flags.pinned.unwrap_or(l.pinned);
         }
         Command::SetSound { id, denoise, duck } => {
             let i = index_of(p, id)?;
@@ -1031,14 +1073,21 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             apply(p, size)?;
             let (w, h) = (width as f32, height as f32);
             let k = (w / old_w).min(h / old_h);
+            let each = |track: &mut Track, f: &dyn Fn(f32) -> f32| {
+                track.value = f(track.value);
+                track.keys.iter_mut().for_each(|key| key.v = f(key.v));
+            };
+            // Each layer stays as many times further than the camera's usual distance.
+            let deep = space::distance(width, height) / space::distance(old_w as u32, old_h as u32);
+            if let Some(c) = &mut p.camera {
+                each(&mut c.x, &|v| v * k);
+                each(&mut c.y, &|v| v * k);
+            }
             for l in &mut p.layers {
-                let each = |track: &mut Track, f: &dyn Fn(f32) -> f32| {
-                    track.value = f(track.value);
-                    track.keys.iter_mut().for_each(|key| key.v = f(key.v));
-                };
                 each(&mut l.x, &|v| w / 2.0 + (v - old_w / 2.0) * k);
                 each(&mut l.y, &|v| h / 2.0 + (v - old_h / 2.0) * k);
                 each(&mut l.scale, &|v| v * k);
+                each(&mut l.z, &|v| v * deep);
             }
         }
         Command::RemoveMedia { path } => p.media.retain(|m| *m != path),

@@ -4,6 +4,7 @@ pub mod curve;
 mod model;
 pub mod outline;
 pub mod pace;
+pub mod space;
 mod store;
 pub(crate) mod templates;
 
@@ -12,5 +13,6 @@ pub use curve::Curve;
 pub use model::*;
 pub use outline::{Outline, OutlineKey};
 pub use pace::Pace;
+pub use space::{Camera, CameraProp, Plane, Pose};
 pub use store::Store;
 pub use templates::TEMPLATES;

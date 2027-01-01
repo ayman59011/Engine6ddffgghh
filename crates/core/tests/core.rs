@@ -374,3 +374,26 @@ fn a_free_mask_goes_with_its_clip() {
     let bad = Outline { points: points(0.0)[..2].to_vec(), ..o };
     assert!(s.edit(vec![Command::SetOutline { id, outline: Some(bad) }]).is_err());
 }
+
+#[test]
+fn the_camera_is_checked_and_follows_the_canvas() {
+    let mut p = Project::default();
+    let bad = Command::CameraKeyframe { prop: CameraProp::Zoom, t: 0.0, value: 0.0, ease: Ease::Linear };
+    assert!(apply(&mut p, bad).is_err() && p.camera.is_none());
+    let json =
+        r#"{"op":"set_camera","camera":{"x":{"value":100},"zoom":{"value":1,"keys":[{"t":2,"v":2},{"t":0,"v":1}]}}}"#;
+    let set: Command = serde_json::from_str(json).unwrap();
+    apply(&mut p, set).unwrap();
+    let c = p.camera.clone().unwrap();
+    assert_eq!((c.x.value, c.zoom.keys[0].t, c.zoom.at(2.0), c.turn.value), (100.0, 0.0, 2.0, 0.0));
+    let id = apply(&mut p, Command::AddLayer { layer: LayerSpec::default() }).unwrap().unwrap();
+    apply(&mut p, Command::Set { id, prop: Prop::Z, value: 300.0 }).unwrap();
+    let before = Plane::of(&p, &p.layers[0], 0.0).unwrap().to_canvas([10.0, 5.0]).unwrap();
+    apply(&mut p, Command::Resize { width: 360, height: 640 }).unwrap();
+    // Seen from the same place, in the smaller canvas.
+    let after = Plane::of(&p, &p.layers[0], 0.0).unwrap().to_canvas([10.0, 5.0]).unwrap();
+    let k = 360.0 / 1280.0;
+    assert!((after[0] - 180.0 - (before[0] - 640.0) * k).abs() < 0.01, "{before:?} {after:?}");
+    apply(&mut p, Command::SetCamera { camera: None }).unwrap();
+    assert!(p.camera.is_none());
+}

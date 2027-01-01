@@ -1,7 +1,7 @@
 //! Makes a layer, or a clip's own free mask, go along with something that moves in a video.
 use crate::edited::span;
 use std::path::Path;
-use studio_core::{Command, Content, Ease, Key, Layer, Outline, OutlineKey, Project, Prop};
+use studio_core::{Command, Content, Ease, Key, Layer, Outline, OutlineKey, Plane, Project, Prop};
 use studio_render::{media, track};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,15 +57,17 @@ pub fn find(p: &Project, base: &Path, ask: Ask, tell: &mut dyn FnMut(f32) -> boo
     Ok(Found { ask, clip: l.clone(), spots: calm(&spots), picture: (info.width as f32, info.height as f32) })
 }
 
-/// Where a place in a clip's whole picture is on the canvas.
-fn on_canvas(l: &Layer, picture: (f32, f32), t: f32, [x, y]: [f32; 2]) -> (f32, f32) {
+/// A place in a clip's whole picture, in pixels from the middle of what the crop leaves.
+fn inside(l: &Layer, picture: (f32, f32), [x, y]: [f32; 2]) -> [f32; 2] {
     let c = l.crop;
-    // From the middle of what the crop leaves.
-    let side = |flip: bool| l.scale.at(t) * if flip { -1.0 } else { 1.0 };
-    let dx = (x - (1.0 + c.left - c.right) / 2.0) * picture.0 * side(l.flip_x);
-    let dy = (y - (1.0 + c.top - c.bottom) / 2.0) * picture.1 * side(l.flip_y);
-    let (sin, cos) = l.rotation.at(t).to_radians().sin_cos();
-    (l.x.at(t) + dx * cos - dy * sin, l.y.at(t) + dx * sin + dy * cos)
+    [(x - (1.0 + c.left - c.right) / 2.0) * picture.0, (y - (1.0 + c.top - c.bottom) / 2.0) * picture.1]
+}
+
+/// Where a place in a clip's whole picture is on the canvas, and how large the picture is there.
+fn on_canvas(p: &Project, l: &Layer, picture: (f32, f32), t: f32, at: [f32; 2]) -> Option<([f32; 2], f32)> {
+    let plane = Plane::of(p, l, t)?;
+    let at = inside(l, picture, at);
+    Some((plane.to_canvas(at)?, plane.scale_at(at)))
 }
 
 /// Takes out the tremble from one frame to the next, which is too small to see in what was followed
@@ -159,15 +161,24 @@ impl Found {
             return Some(vec![Command::SetOutline { id: l.id, outline: Some(self.mask(l, &steps, middle, size)) }]);
         };
         let f = p.layer(id)?;
-        let (from, scale) = (on_canvas(l, self.picture, t0, middle), l.scale.at(t0));
+        let (from, scale) = on_canvas(p, l, self.picture, t0, middle)?;
+        // Its place is on the canvas as that lies at its own depth.
+        let ground = Plane::ground(p, f, t0)?;
+        let place = [f.x.at(t0), f.y.at(t0)];
+        let (on, own, s0) = (ground.to_canvas(place)?, ground.scale_at(place), f.scale.at(t0));
         // It stays on the same side of what it follows, nearer or further as that changes in size.
-        let (dx, dy, s0) = (f.x.at(t0) - from.0, f.y.at(t0) - from.1, f.scale.at(t0));
+        let (dx, dy) = (on[0] - from[0], on[1] - from[1]);
         let along = |[t, x, y, s]: Step| {
-            let k = size(s * l.scale.at(t) / scale);
-            let (x, y) = on_canvas(l, self.picture, t, [x, y]);
-            [t, x + dx * k, y + dy * k, s0 * k]
+            let ([x, y], now) = on_canvas(p, l, self.picture, t, [x, y])?;
+            let k = size(s * now / scale);
+            let ground = Plane::ground(p, f, t)?;
+            let place = ground.to_layer([x + dx * k, y + dy * k])?;
+            Some([t, place[0], place[1], s0 * k * own / ground.scale_at(place)])
         };
-        let path: Vec<Step> = steps.into_iter().map(along).collect();
+        let path: Vec<Step> = steps.into_iter().filter_map(along).collect();
+        if path.len() < 2 {
+            return None;
+        }
         let few = simplify(&path, p.width.max(p.height) as f32 * 0.0015);
         let keys = |v: usize| few.iter().map(|s| Key { t: s[0], v: s[v], ease: Ease::Linear }).collect();
         let mut all = vec![
@@ -258,7 +269,7 @@ mod tests {
         // Turned and mirrored, the clip's own places turn with it.
         let mut clip = p.layers[0].clone();
         (clip.flip_x, clip.rotation.value) = (true, 90.0);
-        let (x, y) = on_canvas(&clip, (500.0, 250.0), 0.0, [0.2, 0.5]);
+        let ([x, y], _) = on_canvas(&p, &clip, (500.0, 250.0), 0.0, [0.2, 0.5]).unwrap();
         assert!((x - 500.0).abs() < 0.01 && (y - 550.0).abs() < 0.01, "{x} {y}");
         // A clip that was cut meanwhile is left alone.
         p.layers[0].start = 1.0;

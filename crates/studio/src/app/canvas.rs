@@ -38,6 +38,7 @@ enum Handle {
 struct Grab {
     handle: Handle,
     from: Pos2,
+    /// Where the middles of the selected layers were on the canvas.
     layers: Vec<(u64, f32, f32)>,
     scale: f32,
     rotation: f32,
@@ -267,13 +268,20 @@ impl App {
                 self.brush.points.push([at.x, at.y]);
             }
         } else if !self.brush.points.is_empty() {
-            let points = std::mem::take(&mut self.brush.points);
+            let mut points = std::mem::take(&mut self.brush.points);
+            // With a camera, the line is put on the scene where it is seen.
+            if let Some(ground) = Plane::ground(&self.project, &Layer::default(), self.time) {
+                points.iter_mut().for_each(|p| *p = ground.to_layer(*p).unwrap_or(*p));
+            }
             let stroke = studio_core::Stroke { color: self.brush.color.clone(), width: self.brush.width, points };
             let (w, h) = (self.project.width as f32, self.project.height as f32);
             // Lines go on the selected drawing if it still covers the canvas where it lies.
             let open = self.current().filter(|l| {
-                let still =
-                    l.x.at(self.time) == w / 2.0 && l.y.at(self.time) == h / 2.0 && l.scale.at(self.time) == 1.0;
+                let flat = !l.pinned && Prop::DEPTH.iter().all(|p| l.track(*p).at(self.time) == 0.0);
+                let still = flat
+                    && l.x.at(self.time) == w / 2.0
+                    && l.y.at(self.time) == h / 2.0
+                    && l.scale.at(self.time) == 1.0;
                 still && !l.locked && l.active(self.time)
             });
             match open.map(|l| (l.id, l.content.clone())) {
@@ -307,12 +315,17 @@ impl App {
     /// Corners of a layer on screen.
     fn corners(&self, l: &Layer, rect: Rect, fit: f32) -> Option<[Pos2; 4]> {
         let (w, h) = self.worker.size_of(l.id)?;
-        let t = self.time;
-        let half = vec2(w, h) * l.scale.at(t) / 2.0;
-        let turn = egui::emath::Rot2::from_angle(l.rotation.at(t).to_radians());
-        let centre = vec2(l.x.at(t), l.y.at(t));
-        let corner = |(x, y): (f32, f32)| rect.min + (centre + turn * vec2(half.x * x, half.y * y)) * fit;
-        Some([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(corner))
+        let plane = Plane::of(&self.project, l, self.time)?;
+        let mut corners = [Pos2::ZERO; 4];
+        for (to, (x, y)) in corners.iter_mut().zip([(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]) {
+            *to = rect.min + Vec2::from(plane.to_canvas([x * w, y * h])?) * fit;
+        }
+        Some(corners)
+    }
+
+    /// Where the middle of a layer is on the canvas.
+    fn middle(&self, l: &Layer) -> Option<Vec2> {
+        Plane::of(&self.project, l, self.time)?.to_canvas([0.0, 0.0]).map(Vec2::from)
     }
 
     fn hit(&self, p: Vec2) -> Option<u64> {
@@ -324,11 +337,9 @@ impl App {
         // Snow over the whole picture must not hide what lies under it from the pointer.
         open(false).chain(open(true)).find_map(|l| {
             let (w, h) = self.worker.size_of(l.id)?;
-            // The pointer in the layer's own unturned coordinates.
-            let d = p - vec2(l.x.at(t), l.y.at(t));
-            let d = egui::emath::Rot2::from_angle(-l.rotation.at(t).to_radians()) * d;
-            let s = l.scale.at(t).abs();
-            (d.x.abs() <= w * s / 2.0 && d.y.abs() <= h * s / 2.0).then_some(l.id)
+            // The pointer in the layer's own coordinates.
+            let [x, y] = Plane::of(&self.project, l, t)?.to_layer(p.into())?;
+            (x.abs() <= w / 2.0 && y.abs() <= h / 2.0).then_some(l.id)
         })
     }
 
@@ -378,7 +389,7 @@ impl App {
             if started && !self.selected.is_empty() {
                 let place = |id: &u64| {
                     let l = self.project.layer(*id).filter(|l| !l.locked)?;
-                    Some((*id, l.x.at(t), l.y.at(t)))
+                    self.middle(l).map(|m| (*id, m.x, m.y))
                 };
                 let layers = self.selected.iter().filter_map(place).collect();
                 let now = self.current();
@@ -427,7 +438,7 @@ impl App {
 
     fn drag(&mut self, ui: &Ui, grab: &Grab, p: Pos2, rect: Rect, fit: f32) {
         let Some(l) = self.current().cloned().filter(|l| !l.locked) else { return };
-        let middle = rect.min + vec2(l.x.at(self.time), l.y.at(self.time)) * fit;
+        let Some(middle) = self.middle(&l).map(|m| rect.min + m * fit) else { return };
         let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
         match grab.handle {
             Handle::Corner => {
@@ -470,8 +481,10 @@ impl App {
                 }
                 for (id, x, y) in &grab.layers {
                     let Some(l) = self.project.layer(*id).cloned() else { continue };
-                    self.put(&l, Prop::X, x + d.x);
-                    self.put(&l, Prop::Y, y + d.y);
+                    let ground = Plane::ground(&self.project, &l, self.time);
+                    let Some([x, y]) = ground.and_then(|g| g.to_layer([x + d.x, y + d.y])) else { continue };
+                    self.put(&l, Prop::X, x);
+                    self.put(&l, Prop::Y, y);
                 }
             }
         }
