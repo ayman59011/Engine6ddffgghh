@@ -13,9 +13,20 @@ pub fn add_inputs(
     from: f32,
     first: usize,
 ) -> Result<Option<String>, String> {
+    add_pages(command, &[(p, 0.0)], base, from, first)
+}
+
+/// The same for several projects, each of which begins at its own second. `from` is within all of them.
+pub fn add_pages(
+    command: &mut Command,
+    pages: &[(&Project, f32)],
+    base: &Path,
+    from: f32,
+    first: usize,
+) -> Result<Option<String>, String> {
     let mut filters = Vec::new();
     let mut ducks = Vec::new();
-    for l in &p.layers {
+    for (p, at, l) in pages.iter().flat_map(|(p, at)| p.layers.iter().map(move |l| (p, at, l))) {
         let end = l.end.min(p.duration);
         let begin = l.start.max(from);
         let (Content::Audio { path, volume, .. } | Content::Video { path, volume, .. }) = &l.content else {
@@ -63,9 +74,11 @@ pub fn add_inputs(
             gain = format!("{gain}*max(0,min(1,({}-t)/{}))", l.end - begin, l.fade_out);
         }
         ducks.push(l.duck);
-        let delay = ((begin - from) * 1000.0).round() as u64;
+        let delay = ((at + begin - from) * 1000.0).round() as u64;
+        // Some versions of ffmpeg lose the time of a sound that goes through atempo and adelay, which
+        // spoils the whole sound of a video. It is counted anew.
         filters.push(format!(
-            "[{}:a]{prepare}{},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
+            "[{}:a]{prepare}{},volume='{gain}':eval=frame,adelay={delay}:all=1,asetpts=N/SR/TB[a{n}]",
             first + n,
             tone(&l.tone)
         ));

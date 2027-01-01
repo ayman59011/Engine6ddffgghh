@@ -764,9 +764,19 @@ impl App {
         (start, (start + 4.0).min(self.project.duration.max(start + 0.5)))
     }
 
-    fn export_to(&mut self, out: PathBuf, options: studio_render::Options, ctx: egui::Context) {
+    fn export_to(
+        &mut self,
+        out: PathBuf,
+        options: studio_render::Options,
+        film: Option<studio_render::Film>,
+        ctx: egui::Context,
+    ) {
         self.export_with(Job::Export, ctx, move |p, base, go_on| {
-            studio_render::export(p, base, &out, options, go_on).map(|_| (out, 1))
+            match film {
+                Some(film) => studio_render::export_film(p, base, &out, options, film, go_on),
+                None => studio_render::export(p, base, &out, options, go_on),
+            }
+            .map(|_| (out, 1))
         });
     }
 

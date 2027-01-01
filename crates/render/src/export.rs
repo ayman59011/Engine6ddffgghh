@@ -2,8 +2,9 @@ use crate::{audio, media, Renderer};
 use image::codecs::gif::{GifEncoder, Repeat};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use studio_core::Project;
+use tiny_skia::Pixmap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -94,11 +95,14 @@ fn sound(p: &Project, base: &Path, out: &Path, progress: &mut dyn FnMut(f32) -> 
     }
 }
 
-/// RGBA with alpha removed against black, as video has no transparency.
-fn frame(r: &mut Renderer, p: &Project, i: u32, zoom: f32) -> Result<tiny_skia::Pixmap, String> {
-    let mut pix = r.frame(p, i as f32 / p.fps as f32, zoom)?;
+/// Without transparency, against black, as video has none.
+pub(crate) fn opaque(mut pix: Pixmap) -> Pixmap {
     pix.data_mut().as_chunks_mut::<4>().0.iter_mut().for_each(|px| px[3] = 255);
-    Ok(pix)
+    pix
+}
+
+fn frame(r: &mut Renderer, p: &Project, i: u32, zoom: f32) -> Result<Pixmap, String> {
+    r.frame(p, i as f32 / p.fps as f32, zoom).map(opaque)
 }
 
 fn gif(
@@ -135,13 +139,33 @@ fn mp4(
 ) -> Result<(), String> {
     let zoom = options.scale.clamp(0.05, 4.0);
     // The first frame gives the exact size.
-    let first = frame(r, p, 0, zoom)?;
+    let mut first = Some(frame(r, p, 0, zoom)?);
+    let size = first.as_ref().map_or((0, 0), |f| (f.width(), f.height()));
+    let mut draw = |i| first.take().map_or_else(|| frame(r, p, i, zoom), Ok);
+    encode(size, p.fps, p.frame_count(), options, out, &mut draw, progress, |command| {
+        audio::add_inputs(command, p, base, 0.0, 1)
+    })
+}
+
+/// Writes `total` frames of this size, each given by `draw`, to an .mp4 with the sound that `sound` adds
+/// from the second input on.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode(
+    size: (u32, u32),
+    fps: u32,
+    total: u32,
+    options: &Options,
+    out: &Path,
+    draw: &mut dyn FnMut(u32) -> Result<Pixmap, String>,
+    progress: &mut dyn FnMut(f32) -> bool,
+    sound: impl FnOnce(&mut Command) -> Result<Option<String>, String>,
+) -> Result<(), String> {
     let mut command = media::tool("ffmpeg");
     command.args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"]).args([
         "-s",
-        &format!("{}x{}", first.width(), first.height()),
+        &format!("{}x{}", size.0, size.1),
         "-r",
-        &p.fps.to_string(),
+        &fps.to_string(),
         "-i",
         "pipe:0",
     ]);
@@ -154,7 +178,7 @@ fn mp4(
         Some("h264_amf") => vec!["-c:v", "h264_amf", "-rc", "cqp", "-qp_i", &level, "-qp_p", &level],
         _ => vec!["-c:v", "libx264", "-preset", "medium", "-crf", &level],
     };
-    let sound = audio::add_inputs(&mut command, p, base, 0.0, 1)?;
+    let sound = sound(&mut command)?;
     command.args(["-map", "0:v"]);
     if let Some(graph) = sound {
         command.args(["-filter_complex", &graph, "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"]);
@@ -163,7 +187,7 @@ fn mp4(
         // H.264 needs even sides.
         .args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"])
         .args(encoder)
-        .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", &p.duration.to_string()])
+        .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-t", &(total as f32 / fps as f32).to_string()])
         .arg(media::input(out))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -178,7 +202,7 @@ fn mp4(
     });
     let mut stdin = child.stdin.take().ok_or("no input")?;
     // Written on another thread, so that the next frame is drawn while ffmpeg reads this one.
-    let (send, receive) = std::sync::mpsc::sync_channel::<tiny_skia::Pixmap>(3);
+    let (send, receive) = std::sync::mpsc::sync_channel::<Pixmap>(3);
     let writer = std::thread::spawn(move || {
         // A write error means ffmpeg stopped; its message is reported below.
         for pix in receive {
@@ -187,11 +211,9 @@ fn mp4(
             }
         }
     });
-    let total = p.frame_count();
     let mut failed = None;
-    let mut next = Some(first);
     for i in 0..total {
-        match next.take().map_or_else(|| frame(r, p, i, zoom), Ok) {
+        match draw(i) {
             Ok(pix) => {
                 if send.send(pix).is_err() {
                     break;

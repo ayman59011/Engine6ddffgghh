@@ -5,7 +5,7 @@ use super::widgets::*;
 use super::{catalog, icons, lock, App, Kind, Tools};
 use eframe::egui::{self, vec2, Align2, Id, Rect, Sense, Ui};
 use std::path::Path;
-use studio_render::{hardware_encoder, Options};
+use studio_render::{film_length, hardware_encoder, Film, Options, Turn};
 
 pub struct State {
     pub export: bool,
@@ -27,6 +27,10 @@ pub struct State {
     every: bool,
     pub pages_off: Vec<u64>,
     print: bool,
+    /// Every page in one video, and how.
+    film: bool,
+    turn: Turn,
+    still: f32,
 }
 
 impl Default for State {
@@ -47,14 +51,22 @@ impl Default for State {
             every: true,
             pages_off: Vec::new(),
             print: true,
+            film: false,
+            turn: Turn::Fade,
+            still: 5.0,
         }
     }
 }
 
 impl State {
+    fn as_film(&self) -> Film {
+        Film { turn: self.turn, still: Some(self.still) }
+    }
+
     /// Begins with the format that suits a project.
     pub fn suit(&mut self, design: bool) {
         self.format = if design { "pdf" } else { "mp4" };
+        self.film = design;
         self.pages_off.clear();
     }
 }
@@ -163,7 +175,8 @@ impl App {
             _ => t("صوت المشروع وحده", "Only the sound of the project"),
         };
         hint(ui, about);
-        if many && matches!(format, "mp4" | "gif") {
+        let film = many && format == "mp4" && self.film_choice(ui);
+        if many && format == "gif" {
             hint(ui, t("الصفحة المفتوحة فقط", "Only the open page"));
         }
         if format == "png" && many {
@@ -172,16 +185,18 @@ impl App {
         if format == "pdf" || (format == "png" && many && self.dialog.every) {
             return self.export_sheets(ui, format);
         }
-        let p = &self.project;
-        let own = p.width.min(p.height);
-        if format == "mp4" {
+        if format == "mp4" && !film {
             switch(ui, t("عدة مقاسات معًا", "Several sizes at once"), &mut self.dialog.several);
         }
-        let several = format == "mp4" && self.dialog.several;
+        let several = format == "mp4" && self.dialog.several && !film;
         if several {
             self.size_cards(ui);
         }
-        let p = &self.project;
+        // All pages come in the size of the first.
+        let front =
+            if film { self.project.page_ids().first().and_then(|id| self.project.with_page(*id)) } else { None };
+        let p = front.as_ref().unwrap_or(&self.project);
+        let own = p.width.min(p.height);
         if picture && !several {
             let mut sides = vec![(0, format!("{} ({own}p)", t("مثل المشروع", "Same as project")))];
             for s in [360, 480, 720, 1080, 1440, 2160] {
@@ -210,12 +225,13 @@ impl App {
         }
         if picture && !several {
             let (w, h) = ((p.width as f32 * scale).round(), (p.height as f32 * scale).round());
+            let seconds = if film { film_length(p, self.dialog.as_film()) } else { p.duration };
             let text = if format == "png" {
                 format!("{w}×{h}")
             } else if rtl() {
-                format!("الناتج {w}×{h}، مدته {:.1} ثانية", p.duration)
+                format!("الناتج {w}×{h}، مدته {seconds:.1} ثانية")
             } else {
-                format!("Result: {w}×{h}, {:.1} s", p.duration)
+                format!("Result: {w}×{h}, {seconds:.1} s")
             };
             hint(ui, &text);
         }
@@ -254,11 +270,36 @@ impl App {
                     rfd::FileDialog::new().add_filter(format, &[format]).set_file_name(format!("{name}.{format}"));
                 if let Some(path) = file.save_file() {
                     self.flush();
-                    self.export_to(path, options, ui.ctx().clone());
+                    let how = film.then(|| self.dialog.as_film());
+                    self.export_to(path, options, how, ui.ctx().clone());
                     self.dialog.export = false;
                 }
             }
         });
+    }
+
+    /// Whether a video gets every page, and how they follow each other.
+    fn film_choice(&mut self, ui: &mut Ui) -> bool {
+        let d = &mut self.dialog;
+        segmented(ui, &mut d.film, &[(true, t("كل الصفحات", "All pages")), (false, t("هذه الصفحة", "This page"))]);
+        if d.film {
+            let turns = [
+                (Turn::Fade, t("تلاشٍ", "Fade")),
+                (Turn::Slide, t("انزلاق", "Slide")),
+                (Turn::Cut, t("بلا انتقال", "None")),
+            ];
+            label(ui, t("بين الصفحات", "Between pages"), 13.0, WEAK);
+            segmented(ui, &mut d.turn, &turns);
+            number(ui, t("ثواني الصفحة", "Page seconds"), &mut d.still, 1.0..=30.0, 5.0, "s");
+            hint(
+                ui,
+                t(
+                    "للصفحات الثابتة. الصفحة التي فيها حركة أو صوت تأخذ طولها الكامل",
+                    "For still pages. A page with movement or sound takes its whole length",
+                ),
+            );
+        }
+        d.film
     }
 
     /// The rest of the export window for a PDF, or for a picture of each page.

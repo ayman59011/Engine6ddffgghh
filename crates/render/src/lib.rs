@@ -6,6 +6,7 @@ mod effects;
 pub mod enlarge;
 mod export;
 mod fill;
+mod film;
 pub mod fonts;
 pub mod lut;
 pub mod media;
@@ -24,6 +25,7 @@ pub mod track;
 pub mod voice;
 
 pub use export::{export, hardware_encoder, Options};
+pub use film::{export_film, film_length, Film, Turn};
 pub use pdf::{export_pdf, export_pictures, sharpness};
 pub use sizes::{export_sizes, resized, Covering};
 

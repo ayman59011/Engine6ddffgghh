@@ -71,6 +71,16 @@ struct Export {
     fill: bool,
     /// The id of the page to export. Leave out for the open one, and for every page in a .pdf.
     page: Option<u64>,
+    /// For .mp4: every page in one video, each fading into the next, in the size of the first page.
+    #[serde(default)]
+    all_pages: bool,
+    /// With `all_pages`: seconds for each page on which nothing moves or sounds.
+    #[serde(default = "page_seconds")]
+    page_seconds: f32,
+}
+
+fn page_seconds() -> f32 {
+    5.0
 }
 
 fn yes() -> bool {
@@ -473,6 +483,14 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let p = store.load()?;
             if let (true, Some(page)) = (facts::extension(name) == "pdf", args.page) {
                 studio_render::export_pdf(&p, store.dir(), &[page], true, &out, go_on)?;
+                return text(json!({ "saved": out }));
+            }
+            if args.all_pages {
+                if facts::extension(name) != "mp4" || !(0.5..=600.0).contains(&args.page_seconds) {
+                    return Err("all_pages needs an .mp4 name and 0.5 to 600 page_seconds".into());
+                }
+                let film = studio_render::Film { still: Some(args.page_seconds), ..Default::default() };
+                studio_render::export_film(&p, store.dir(), &out, options, film, go_on)?;
                 return text(json!({ "saved": out }));
             }
             let p = on_page(p, args.page)?;
