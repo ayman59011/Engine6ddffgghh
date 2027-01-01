@@ -11,7 +11,11 @@ pub struct Job {
     pub base: PathBuf,
     pub time: f32,
     pub zoom: f32,
+    /// A layer to show with what was erased of it, faintly.
+    pub ghost: Option<u64>,
 }
+
+type Asked = (Project, PathBuf, f32, f32, Option<u64>);
 
 struct Frame {
     image: Result<egui::ColorImage, String>,
@@ -23,7 +27,7 @@ pub struct Worker {
     jobs: Sender<Job>,
     frames: Receiver<Frame>,
     /// What was last asked for, to skip identical frames.
-    asked: Option<(Project, PathBuf, f32, f32)>,
+    asked: Option<Asked>,
     texture: Option<egui::TextureHandle>,
     /// Natural size of each layer on screen, for picking with the pointer.
     pub sizes: Vec<(u64, (f32, f32))>,
@@ -44,6 +48,7 @@ impl Worker {
                     renderer = Some((job.base.clone(), Renderer::new(&job.base)));
                 }
                 let Some((_, r)) = renderer.as_mut() else { continue };
+                r.ghost = job.ghost;
                 let from = Instant::now();
                 let image = r.frame(&job.project, job.time, job.zoom).map(|f| {
                     let size = [f.width() as usize, f.height() as usize];
@@ -80,7 +85,7 @@ impl Worker {
                 Err(e) => self.error = Some(e),
             }
         }
-        let wanted = (job.project.clone(), job.base.clone(), job.time, job.zoom);
+        let wanted = (job.project.clone(), job.base.clone(), job.time, job.zoom, job.ghost);
         if !self.busy && self.asked.as_ref() != Some(&wanted) {
             self.busy = self.jobs.send(job).is_ok();
             self.asked = Some(wanted);

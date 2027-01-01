@@ -1,5 +1,5 @@
 //! Masks, outlines, shadows and transitions.
-use crate::effects;
+use crate::{effects, shapes};
 use rayon::prelude::*;
 use std::rc::Rc;
 use studio_core::*;
@@ -77,6 +77,57 @@ fn bounds(points: &[[f32; 2]]) -> [f32; 4] {
     points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, [x, y]| {
         [b[0].min(*x), b[1].min(*y), b[2].max(*x), b[3].max(*y)]
     })
+}
+
+/// How much of each pixel of a picture of this size the eraser left, 0 to 255.
+pub fn left_by(erased: &[Wipe], (w, h): (u32, u32)) -> Vec<u8> {
+    let mut left = vec![255; w as usize * h as usize];
+    let size = (w as f32, h as f32);
+    for wipe in erased {
+        let line: Vec<[f32; 2]> = wipe.points.iter().map(|[x, y]| [x * size.0, y * size.1]).collect();
+        let Some(path) = shapes::trail(&line) else { continue };
+        // The soft edge lies inside the width of the brush. Bringing back reaches a little further,
+        // so that the same line leaves no trace of what was rubbed out.
+        let width = (wipe.width * size.0).max(1.0);
+        let soft = width * wipe.soft * 0.45;
+        let [x0, y0, x1, y1] = bounds(&line);
+        let r = width / 2.0;
+        let area = [x0 - r, y0 - r, x1 + r, y1 + r];
+        let cover = Cover::new(area, size, soft, |pix, paint, to| {
+            pix.stroke_path(
+                &path,
+                paint,
+                &shapes::round(if wipe.restore { width + soft * 0.3 } else { width - soft }),
+                to,
+                None,
+            );
+        });
+        let Some(cover) = cover else { continue };
+        // Nothing changes further out than this.
+        let reach = |from: f32, to: f32, most: u32| {
+            let end = (to + soft + 2.0).clamp(0.0, most as f32) as usize;
+            ((from - soft - 2.0).clamp(0.0, most as f32) as usize).min(end)..end
+        };
+        let (across, down) = (reach(area[0], area[2], w), reach(area[1], area[3], h));
+        left.par_chunks_exact_mut(w as usize).enumerate().filter(|(y, _)| down.contains(y)).for_each(|(y, row)| {
+            for x in across.clone() {
+                let c = cover.at(x as f32 + 0.5, y as f32 + 0.5);
+                let now = row[x] as f32;
+                row[x] = (now + (if wipe.restore { 255.0 } else { 0.0 } - now) * c).round() as u8;
+            }
+        });
+    }
+    left
+}
+
+/// Fades each pixel to what is left of it, but not below `least`.
+pub fn erase(pix: &mut Pixmap, left: &[u8], least: f32) {
+    let w = pix.width() as usize;
+    pix.data_mut().par_chunks_exact_mut(w * 4).zip(left.par_chunks_exact(w)).for_each(|(row, left)| {
+        for (px, k) in row.chunks_exact_mut(4).zip(left) {
+            dim(px, (*k as f32 / 255.0).max(least));
+        }
+    });
 }
 
 /// Keeps what is inside the shape `o`, or outside it.

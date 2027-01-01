@@ -35,6 +35,10 @@ pub struct Renderer {
     media: media::Media,
     /// Each layer's finished picture, drawn again only when something in it changes.
     looks: HashMap<u64, Look>,
+    /// What the eraser left of each layer, for its strokes and the size of its picture.
+    wiped: HashMap<u64, Wiped>,
+    /// A layer to show with what was rubbed out of it, faintly.
+    pub ghost: Option<u64>,
     luts: HashMap<String, Rc<lut::Lut>>,
     /// Natural size of each layer in the last frame, before its scale.
     pub sizes: Vec<(u64, (f32, f32))>,
@@ -46,6 +50,8 @@ struct Look {
     picture: Rc<Pixmap>,
 }
 
+type Wiped = (Vec<Wipe>, (u32, u32), Rc<Vec<u8>>);
+
 /// Everything that a layer's picture depends on.
 struct Key {
     content: Content,
@@ -53,6 +59,9 @@ struct Key {
     mask: Option<Mask>,
     /// The free shape as it is at the moment.
     outline: Option<Outline>,
+    erased: Vec<Wipe>,
+    /// What was rubbed out shows faintly.
+    ghost: bool,
     cutout: Option<Cutout>,
     effects: Vec<Effect>,
     style: Style,
@@ -74,6 +83,8 @@ impl Key {
             && self.effects == o.effects
             && self.style == o.style
             && self.outline == o.outline
+            && self.erased == o.erased
+            && self.ghost == o.ghost
             && self.cutout == o.cutout
             && self.text_style == o.text_style
             && self.gradient == o.gradient
@@ -96,6 +107,8 @@ impl Renderer {
             text: text::Text::new(),
             media: media::Media::default(),
             looks: HashMap::new(),
+            wiped: HashMap::new(),
+            ghost: None,
             luts: HashMap::new(),
             sizes: Vec::new(),
         }
@@ -111,6 +124,7 @@ impl Renderer {
         canvas.fill(Color::from_rgba8(r, g, b, a));
         self.sizes.clear();
         self.looks.retain(|id, _| p.layer(*id).is_some());
+        self.wiped.retain(|id, _| p.layer(*id).is_some());
         // A video that is off screen does not need its decoder.
         self.media.keep(|id| p.layer(id).is_some_and(|l| l.active(t)));
 
@@ -164,6 +178,8 @@ impl Renderer {
             content: Content::Audio { path: String::new(), offset: 0.0, volume: 0.0 },
             crop: layer.crop,
             mask: layer.mask,
+            erased: layer.erased.clone(),
+            ghost: self.ghost == Some(layer.id),
             outline: layer.outline.as_ref().map(|o| Outline { points: o.at(t), keys: Vec::new(), ..*o }),
             cutout: layer.cutout.clone(),
             effects: layer.effects.clone(),
@@ -216,6 +232,17 @@ impl Renderer {
             let size = (picture.width(), picture.height());
             let mask = self.media.cutout(layer.id, &resolve(&self.base, &c.path), want, p.fps, size, layer.reverse)?;
             effects::cut_out(&mut picture, &mask, c.blur * key.density, c.edge);
+        }
+        if !layer.erased.is_empty() {
+            let size = (picture.width(), picture.height());
+            let made = self.wiped.get(&layer.id).filter(|w| w.0 == layer.erased && w.1 == size).map(|w| w.2.clone());
+            // Kept for the next frames of a video.
+            let left = made.unwrap_or_else(|| {
+                let left = Rc::new(style::left_by(&layer.erased, size));
+                self.wiped.insert(layer.id, (layer.erased.clone(), size, left.clone()));
+                left
+            });
+            style::erase(&mut picture, &left, if key.ghost { 0.3 } else { 0.0 });
         }
         if let Some(o) = &key.outline {
             style::free_mask(&mut picture, o, key.density);

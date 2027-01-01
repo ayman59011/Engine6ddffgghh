@@ -107,6 +107,8 @@ pub struct Layer {
     pub mask: Option<Mask>,
     /// A mask of any shape, besides `mask`.
     pub outline: Option<Outline>,
+    /// Parts rubbed out of the picture, in the order they were made.
+    pub erased: Vec<Wipe>,
     /// Where the people are in a picture or video, to take out what is behind them.
     pub cutout: Option<Cutout>,
     pub transition_in: Option<Transition>,
@@ -151,6 +153,7 @@ impl Default for Layer {
             gradient: None,
             mask: None,
             outline: None,
+            erased: Vec::new(),
             cutout: None,
             transition_in: None,
             transition_out: None,
@@ -305,6 +308,22 @@ impl Default for Mask {
     fn default() -> Self {
         Self { shape: MaskShape::Rect, x: 0.5, y: 0.5, width: 0.8, height: 0.8, feather: 0.0, invert: false }
     }
+}
+
+/// One stroke of the eraser. Places are fractions of the layer's width and height from its top left corner,
+/// before any crop.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Wipe {
+    /// The line it follows, as [x, y].
+    pub points: Vec<[f32; 2]>,
+    /// As a fraction of the layer's width.
+    pub width: f32,
+    /// How soft its edge is, 0 to 1.
+    #[serde(default)]
+    pub soft: f32,
+    /// Brings back what earlier strokes took away.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

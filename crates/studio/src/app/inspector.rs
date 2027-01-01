@@ -875,6 +875,7 @@ impl App {
             self.people(ui, l);
         }
         section(ui, t("قناع حر", "Free mask"), true, |ui| self.free_mask(ui, l));
+        section(ui, t("الممحاة", "Eraser"), true, |ui| self.eraser(ui, l));
         section(ui, t("قص الأطراف", "Crop"), true, |ui| {
             let mut c = [l.crop.left, l.crop.right, l.crop.top, l.crop.bottom].map(|v| v * 100.0);
             let names =

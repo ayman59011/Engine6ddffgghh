@@ -127,6 +127,11 @@ pub enum Command {
         id: u64,
         outline: Option<Outline>,
     },
+    /// Rubs parts out of a layer's picture with strokes, or brings them back. Replaces all its strokes.
+    SetErased {
+        id: u64,
+        erased: Vec<Wipe>,
+    },
     /// Sets both ends; leave one out for no transition there.
     SetTransitions {
         id: u64,
@@ -670,6 +675,20 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             outline.as_ref().map_or(Ok(()), Outline::check)?;
             p.layers[i].outline = outline;
         }
+        Command::SetErased { id, erased } => {
+            let i = index_of(p, id)?;
+            let fine = |w: &Wipe| {
+                (1..=4000).contains(&w.points.len())
+                    && w.points.iter().flatten().all(|v| (-20.0..=20.0).contains(v))
+                    && w.width > 0.0
+                    && w.width <= 4.0
+                    && (0.0..=1.0).contains(&w.soft)
+            };
+            if erased.len() > 1000 || !erased.iter().all(fine) {
+                return Err("an eraser stroke needs points, a width up to 4 and a softness from 0 to 1".into());
+            }
+            p.layers[i].erased = erased;
+        }
         Command::SetTransitions { id, enter, exit } => {
             let i = index_of(p, id)?;
             if ![enter, exit].iter().flatten().all(|t| (0.05..=30.0).contains(&t.seconds)) {
@@ -780,7 +799,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             sound.content = Content::Audio { path, offset, volume };
             (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
             sound.effects.clear();
-            (sound.cutout, sound.outline) = (None, None);
+            (sound.cutout, sound.outline, sound.erased) = (None, None, Vec::new());
             p.layers[i].muted = true;
             // Below everything, as sound rows usually are.
             p.layers.insert(0, sound);

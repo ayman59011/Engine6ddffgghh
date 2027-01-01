@@ -373,3 +373,31 @@ fn a_free_mask_shows_its_inside_and_moves() {
     let f = r.frame(&p, 0.5, 1.0).unwrap();
     assert_eq!((red(&f, 38, 30), red(&f, 42, 30), red(&f, 48, 30), red(&f, 53, 30)), (0, 255, 255, 0));
 }
+
+#[test]
+fn what_was_erased_can_come_back() {
+    let (mut p, id) = square();
+    let mut r = Renderer::new(".");
+    let whole = r.frame(&p, 0.5, 1.0).unwrap();
+    let wipe = |width, soft, restore| Wipe { points: vec![[0.0, 0.5], [1.0, 0.5]], width, soft, restore };
+    let mut show = |p: &mut Project, erased: Vec<Wipe>| {
+        apply(p, Command::SetErased { id, erased }).unwrap();
+        r.frame(p, 0.5, 1.0).unwrap()
+    };
+    let red = |f: &tiny_skia::Pixmap, x, y| rgb(f, x, y)[0];
+    // A line 10 pixels wide across the middle.
+    let f = show(&mut p, vec![wipe(0.25, 0.0, false)]);
+    assert_eq!((red(&f, 50, 30), red(&f, 50, 26), red(&f, 50, 22), red(&f, 50, 37)), (0, 0, 255, 255));
+    let f = show(&mut p, vec![wipe(0.25, 0.0, false), wipe(0.5, 0.0, true)]);
+    assert!(f.data() == whole.data(), "a wider stroke brings all of it back");
+    let f = show(&mut p, vec![wipe(0.5, 1.0, false)]);
+    let (middle, side, far) = (red(&f, 50, 30), red(&f, 50, 24), red(&f, 50, 15));
+    assert!(middle < 50 && side > middle + 40 && side < 250 && far == 255, "{middle} {side} {far}");
+    let f = show(&mut p, vec![wipe(0.5, 0.5, false), wipe(0.5, 0.5, true)]);
+    let worst = f.data().iter().zip(whole.data()).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst < Some(12), "the same soft stroke leaves no trace: {worst:?}");
+    let f = show(&mut p, Vec::new());
+    assert!(f.data() == whole.data());
+    let bad = Command::SetErased { id, erased: vec![Wipe { points: Vec::new(), ..wipe(0.1, 0.0, false) }] };
+    assert!(apply(&mut p, bad).is_err());
+}

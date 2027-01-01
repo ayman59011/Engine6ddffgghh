@@ -93,25 +93,31 @@ pub fn path(kind: ShapeKind, w: f32, h: f32) -> Option<Path> {
     }
 }
 
+/// A line drawn by hand.
+pub fn trail(points: &[[f32; 2]]) -> Option<Path> {
+    let ([x, y], [to_x, to_y]) = (*points.first()?, *points.last()?);
+    let mut b = PathBuilder::new();
+    b.move_to(x, y);
+    // Curves through the middles of the segments hide the corners between them.
+    for pair in points.windows(2) {
+        let [[ax, ay], [bx, by]] = [pair[0], pair[1]];
+        b.quad_to(ax, ay, (ax + bx) / 2.0, (ay + by) / 2.0);
+    }
+    // A tap leaves a dot.
+    b.line_to(to_x + if points.len() == 1 { 0.01 } else { 0.0 }, to_y);
+    b.finish()
+}
+
+pub fn round(width: f32) -> Stroke {
+    Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() }
+}
+
 pub fn drawing(w: f32, h: f32, lines: &[Line]) -> Option<Pixmap> {
     let mut pixmap = Pixmap::new(w.ceil() as u32, h.ceil() as u32)?;
     for line in lines {
         let Some(paint) = paint(&line.color) else { continue };
-        let Some([x, y]) = line.points.first().copied() else { continue };
-        let mut b = PathBuilder::new();
-        b.move_to(x, y);
-        // Curves through the middles of the segments hide the corners between them.
-        for pair in line.points.windows(2) {
-            let [[ax, ay], [bx, by]] = [pair[0], pair[1]];
-            b.quad_to(ax, ay, (ax + bx) / 2.0, (ay + by) / 2.0);
-        }
-        let [x, y] = line.points[line.points.len() - 1];
-        // A tap leaves a dot.
-        b.line_to(x + if line.points.len() == 1 { 0.01 } else { 0.0 }, y);
-        let stroke =
-            Stroke { width: line.width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
-        if let Some(path) = b.finish() {
-            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        if let Some(path) = trail(&line.points) {
+            pixmap.stroke_path(&path, &paint, &round(line.width), Transform::identity(), None);
         }
     }
     Some(pixmap)

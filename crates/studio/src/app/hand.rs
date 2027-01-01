@@ -1,4 +1,5 @@
-//! Tools that work on the picture of the selected clip itself: the points of its free mask.
+//! Tools that work on the picture of the selected clip itself: the points of its free mask,
+//! cutting out by hand, and the eraser.
 use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
@@ -14,9 +15,13 @@ pub enum Tool {
     Points,
     /// The points of the shape can be dragged.
     Edit,
+    /// A line drawn around a part cuts it out.
+    Lasso,
+    Erase,
+    /// Brings back what was erased.
+    Restore,
 }
 
-#[derive(Default)]
 pub struct State {
     pub tool: Tool,
     /// The layer that the tool was taken for.
@@ -26,6 +31,15 @@ pub struct State {
     /// The point that was touched last.
     picked: Option<usize>,
     held: Option<Held>,
+    /// Width of the eraser in pixels of the project, and how soft it is.
+    width: f32,
+    soft: f32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { tool: Tool::None, layer: 0, points: Vec::new(), picked: None, held: None, width: 60.0, soft: 0.3 }
+    }
 }
 
 /// What is being dragged: one point or the whole shape, and how it was.
@@ -109,7 +123,8 @@ impl App {
     /// Takes a tool for the selected layer, or puts it away.
     pub(super) fn take(&mut self, tool: Tool) {
         let layer = self.current().map_or(0, |l| l.id);
-        self.hand = State { tool, layer, ..State::default() };
+        let (width, soft) = (self.hand.width, self.hand.soft);
+        self.hand = State { tool, layer, width, soft, ..State::default() };
         self.brush.on = false;
         if tool != Tool::None {
             self.playing = false;
@@ -156,9 +171,150 @@ impl App {
         match self.hand.tool {
             Tool::None => return false,
             Tool::Points => self.put_points(ui, painter, r, &l, lay),
+            Tool::Lasso => self.cut_out(ui, painter, r, &l, lay),
+            Tool::Erase | Tool::Restore => self.rub(ui, painter, r, &l, lay, at.1),
             Tool::Edit => return self.move_points(ui, painter, r, &l, lay),
         }
         true
+    }
+
+    /// The layer whose erased parts should show faintly, to find what to bring back.
+    pub(super) fn ghost(&self) -> Option<u64> {
+        (self.hand.tool == Tool::Restore).then_some(self.hand.layer)
+    }
+
+    /// Adds to the line that is being drawn. Gives the line when the button is let go.
+    fn trace(&mut self, ui: &Ui, r: &egui::Response, lay: Lay) -> Option<Vec<[f32; 2]>> {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        if let Some(p) = pointer.filter(|_| down && r.is_pointer_button_down_on()) {
+            if self.hand.points.last().is_none_or(|q| lay.to_screen(*q).distance(p) > 1.5) {
+                self.hand.points.push(lay.to_layer(p));
+            }
+            return None;
+        }
+        (!self.hand.points.is_empty()).then(|| std::mem::take(&mut self.hand.points))
+    }
+
+    fn cut_out(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay) {
+        if let Some(line) = self.trace(ui, r, lay) {
+            let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
+            // Few enough points to change by hand later.
+            let few = [3.5, 5.0, 8.0, 12.0].map(|far| outline::simplify(&screen, far));
+            let mut few = few.iter().find(|f| f.len() <= 40).unwrap_or(&few[3]).clone();
+            few.truncate(outline::MOST);
+            if few.len() > 3 && Pos2::from(few[0]).distance(few[few.len() - 1].into()) < 12.0 {
+                few.pop();
+            }
+            if few.len() < 3 {
+                return self.note(t("ارسم خطًا حول الجزء الذي تريده", "Draw a line around the part you want"));
+            }
+            let points = few.into_iter().map(|p| lay.to_layer(p.into())).collect();
+            let outline = Outline { points, smooth: true, feather: 2.0, ..Outline::default() };
+            self.change(Command::SetOutline { id: l.id, outline: Some(outline) });
+            return self.take(Tool::Edit);
+        }
+        let line: Vec<Pos2> = self.hand.points.iter().map(|p| lay.to_screen(*p)).collect();
+        if let (Some(a), Some(b)) = (line.first(), line.last()) {
+            painter.extend(Shape::dashed_line(&[*a, *b], Stroke::new(1.5, KEY), 5.0, 5.0));
+        }
+        painter.add(Shape::line(line, Stroke::new(2.0, KEY)));
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        advice(painter, t("اضغط واسحب حول الجزء الذي تريد إبقاءه", "Press and drag around the part to keep"));
+    }
+
+    fn rub(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay, fit: f32) {
+        let restore = self.hand.tool == Tool::Restore;
+        let on_screen = self.hand.width * fit;
+        if let Some(line) = self.trace(ui, r, lay) {
+            let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
+            let mut few = outline::simplify(&screen, 0.7);
+            few.truncate(4000);
+            let whole = lay.size.x.abs() / (1.0 - l.crop.left - l.crop.right);
+            let mut erased = l.erased.clone();
+            erased.push(Wipe {
+                points: few.into_iter().map(|p| lay.to_layer(p.into())).collect(),
+                width: (on_screen / whole).clamp(1e-4, 4.0),
+                soft: self.hand.soft,
+                restore,
+            });
+            self.change(Command::SetErased { id: l.id, erased });
+            self.flush();
+        }
+        let ink = if restore { KEY.gamma_multiply(0.45) } else { Color32::from_black_alpha(150) };
+        let line: Vec<Pos2> = self.hand.points.iter().map(|p| lay.to_screen(*p)).collect();
+        painter.add(Shape::line(line, Stroke::new(on_screen, ink)));
+        if let Some(p) = r.hover_pos() {
+            painter.circle_stroke(p, on_screen / 2.0, Stroke::new(2.5, Color32::from_black_alpha(150)));
+            painter.circle_stroke(p, on_screen / 2.0, Stroke::new(1.0, TEXT));
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        advice(
+            painter,
+            if restore {
+                t(
+                    "مرّر على الأجزاء الباهتة لترجعها. ‏Esc للخروج",
+                    "Go over the faint parts to bring them back. Esc to finish",
+                )
+            } else {
+                t("مرّر على ما تريد مسحه. ‏Esc للخروج", "Go over what to rub out. Esc to finish")
+            },
+        );
+    }
+
+    /// The eraser in the inspector.
+    pub(super) fn eraser(&mut self, ui: &mut Ui, l: &Layer) {
+        let width = ui.available_width();
+        let tool = self.hand.tool;
+        hint(ui, t("يمسح من الصورة، وملفك الأصلي لا يتغير", "Rubs out parts. Your own file does not change"));
+        row(ui, 32.0, |ui| {
+            let half = (width - ui.spacing().item_spacing.x) / 2.0;
+            let about = Tip(
+                t("امسح", "Erase"),
+                t(
+                    "مرّر الفرشاة على الصورة لتخفي ما تحتها طوال المقطع",
+                    "Brush over the picture to hide parts for the whole clip",
+                ),
+                "",
+            );
+            let on = tool == Tool::Erase;
+            if button(ui, Some(icons::ERASER), t("امسح", "Erase"), on, half, about).clicked() {
+                self.take(if on { Tool::None } else { Tool::Erase });
+            }
+            let about = Tip(
+                t("أرجع", "Restore"),
+                t(
+                    "يظهر الممسوح باهتًا، ومرّر الفرشاة عليه ليعود",
+                    "Shows erased parts faintly. Brush over them to bring them back",
+                ),
+                "",
+            );
+            let on = tool == Tool::Restore;
+            ui.add_enabled_ui(!l.erased.is_empty() || on, |ui| {
+                if button(ui, Some(icons::BRUSH), t("أرجع", "Restore"), on, half, about).clicked() {
+                    self.take(if on { Tool::None } else { Tool::Restore });
+                }
+            });
+        });
+        if !l.erased.is_empty() || matches!(tool, Tool::Erase | Tool::Restore) {
+            number(ui, t("السماكة", "Width"), &mut self.hand.width, 2.0..=400.0, 60.0, "");
+            let mut soft = self.hand.soft * 100.0;
+            if number(ui, t("نعومة الحافة", "Soft edge"), &mut soft, 0.0..=100.0, 30.0, "%") {
+                self.hand.soft = soft / 100.0;
+            }
+        }
+        if !l.erased.is_empty() {
+            let about = Tip(
+                t("إزالة كل المسح", "Undo all erasing"),
+                t("تعود الصورة كاملة كما كانت", "The whole picture comes back"),
+                "",
+            );
+            if button(ui, Some(icons::RESET), t("أزل كل المسح", "Undo all erasing"), false, width, about).clicked()
+            {
+                self.take(Tool::None);
+                self.change(Command::SetErased { id: l.id, erased: Vec::new() });
+            }
+        }
     }
 
     fn put_points(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay) {
@@ -329,6 +485,18 @@ impl App {
                 if on { t("إلغاء الرسم", "Stop drawing") } else { t("ارسم قناعًا", "Draw a mask") };
             if button(ui, Some(icons::POINTS), text, on, width, about).clicked() {
                 self.take(if on { Tool::None } else { Tool::Points });
+            }
+            let about = Tip(
+                t("قص حر", "Cut out by hand"),
+                t(
+                    "اسحب خطًا حول شخص أو شيء ليبقى وحده، ثم عدّل نقاطه",
+                    "Drag a line around a person or thing to keep only that, then adjust its points",
+                ),
+                "",
+            );
+            let on = tool == Tool::Lasso;
+            if button(ui, Some(icons::LASSO), t("قص حر", "Cut out by hand"), on, width, about).clicked() {
+                self.take(if on { Tool::None } else { Tool::Lasso });
             }
             return;
         };

@@ -185,7 +185,8 @@ impl App {
         };
         // Rounded so that resizing the window does not redraw for every pixel.
         let zoom = (sharp * k * 20.0).ceil() / 20.0;
-        let job = Job { project: self.project.clone(), base: self.store.dir().to_path_buf(), time: self.time, zoom };
+        let base = self.store.dir().to_path_buf();
+        let job = Job { project: self.project.clone(), base, time: self.time, zoom, ghost: self.ghost() };
         painter.rect_filled(rect.expand(1.0), 0, LINE);
         painter.rect_filled(rect, 0, Color32::BLACK);
         if let Some(texture) = self.worker.update(ui.ctx(), job) {
