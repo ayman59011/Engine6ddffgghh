@@ -143,15 +143,10 @@ pub fn sounding(peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
 
 /// The parts of a layer with sound, in project seconds, for cutting out the silences.
 pub fn spoken(layer: &Layer, peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
-    let (Content::Video { offset, .. } | Content::Audio { offset, .. }) = &layer.content else { return Vec::new() };
-    let place = |s: f32| {
-        let since = layer.lasts(*offset, s);
-        if layer.reverse {
-            layer.end - since
-        } else {
-            layer.start + since
-        }
-    };
+    if !layer.is_media() {
+        return Vec::new();
+    }
+    let place = |s: f32| layer.place(s).unwrap_or(layer.start);
     sounding(peaks, level, pause)
         .into_iter()
         .map(|[a, b]| [place(a).min(place(b)), place(a).max(place(b))])

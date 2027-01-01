@@ -12,6 +12,7 @@ mod facts;
 mod files;
 mod mcp;
 mod report;
+mod rhythm;
 mod speech;
 mod tools;
 

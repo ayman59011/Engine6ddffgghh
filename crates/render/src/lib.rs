@@ -1,5 +1,6 @@
 //! Turns a project into pixels: one frame for the preview, all of them for export.
 pub mod audio;
+pub mod beats;
 pub mod cutout;
 mod effects;
 mod export;

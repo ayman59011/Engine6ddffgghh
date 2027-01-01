@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, speech};
+use crate::{current, edited, facts, files, rhythm, speech};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -58,6 +58,21 @@ struct Export {
 struct Silences {
     /// A video or audio layer.
     id: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Beat {
+    /// Any layer on the row of videos or pictures to arrange.
+    id: u64,
+    /// The audio layer with the music. Leave out for the longest one.
+    music: Option<u64>,
+    /// Beats from one cut to the next: 1, 2, 4 or 8.
+    #[serde(default = "two")]
+    every: usize,
+}
+
+fn two() -> usize {
+    2
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -126,6 +141,10 @@ pub fn list(outside: bool) -> Vec<Tool> {
         tool::<Nothing>("redo", "Redo the last undone edit."),
         tool::<Preview>("preview", "See the frame at a moment as a picture."),
         tool::<Silences>("remove_silences", "Cut the silent parts out of a clip with speech and close the gaps."),
+        tool::<Beat>(
+            "cut_to_beat",
+            "Put the clips of a row one after another and trim each so that it ends on a beat of the music.",
+        ),
         tool::<Steady>("steady", "Take the shake of a hand-held camera out of a video clip. Takes a while."),
         tool::<People>(
             "cut_out_people",
@@ -203,6 +222,18 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let commands = vec![Command::KeepRanges { id: args.id, ranges }];
             store.edit(commands)?;
             text(json!({ "removed_seconds": gone }))
+        }
+        "cut_to_beat" => {
+            let args: Beat = read(args)?;
+            let p = store.load()?;
+            let music = args.music.map_or_else(|| rhythm::music(&p), |id| p.layer(id)).ok_or("no music was found")?;
+            let Content::Audio { path, .. } = &music.content else {
+                return Err("the music must be an audio layer".into());
+            };
+            let beats = rhythm::in_project(music, &studio_render::beats::find(&store.dir().join(path))?);
+            let (command, met) = rhythm::cut(&p, store.dir(), args.id, &beats, args.every.clamp(1, 32))?;
+            store.edit(vec![command])?;
+            text(json!({ "clips_on_a_beat": met }))
         }
         "steady" | "cut_out_people" => {
             let (id, kind) = if name == "steady" {

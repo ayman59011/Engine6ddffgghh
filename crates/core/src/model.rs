@@ -384,6 +384,12 @@ impl Layer {
     pub fn lasts(&self, a: f32, b: f32) -> f32 {
         pace::lasts(&self.pace, a, b) / self.speed
     }
+    /// When second `s` of its file shows, which may be outside the layer. None for layers without a file that plays.
+    pub fn place(&self, s: f32) -> Option<f32> {
+        let (Content::Video { offset, .. } | Content::Audio { offset, .. }) = &self.content else { return None };
+        let since = if s < *offset { -self.lasts(s, *offset) } else { self.lasts(*offset, s) };
+        Some(if self.reverse { self.end - since } else { self.start + since })
+    }
     /// The timeline row this layer is on.
     pub fn row(&self) -> u64 {
         if self.track == 0 {

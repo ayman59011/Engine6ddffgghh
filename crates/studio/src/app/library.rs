@@ -3,7 +3,7 @@ use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, lock, App, Kind, Section, Tools};
-use crate::{facts, files};
+use crate::{facts, files, rhythm};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Ui};
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -18,6 +18,8 @@ pub struct State {
     /// Which end of a clip a transition goes on.
     ends: Ends,
     seconds: f32,
+    /// Beats each clip stays.
+    every: usize,
     shape_color: String,
     title: String,
     whole_project: bool,
@@ -36,6 +38,7 @@ impl Default for State {
             recent: None,
             ends: Ends::In,
             seconds: 0.6,
+            every: 2,
             shape_color: "#ff6a4d".into(),
             title: String::new(),
             whole_project: false,
@@ -471,6 +474,7 @@ impl App {
         }
         let files: Vec<String> = self.project.media.iter().filter(|m| is_sound(m)).cloned().collect();
         self.files(ui, &files);
+        section(ui, t("القص على الإيقاع", "Cut to the beat"), true, |ui| self.beat_tools(ui, width));
         section(ui, t("أدوات المقطع المحدد", "Tools for the selected clip"), true, |ui| {
             let layer = self.current().cloned();
             let video = layer.as_ref().is_some_and(|l| matches!(l.content, Content::Video { .. }) && !l.muted);
@@ -543,6 +547,64 @@ impl App {
                 }
             });
         });
+    }
+
+    fn beat_tools(&mut self, ui: &mut Ui, width: f32) {
+        hint(
+            ui,
+            t(
+                "يرتّب لقطات الصف واحدة بعد الأخرى، ويقص كل لقطة لتنتهي مع ضربة من الموسيقى",
+                "Puts the clips of a row one after another and trims each to end on a beat of the music",
+            ),
+        );
+        let every = [(1, t("ضربة", "1 beat")), (2, t("2", "2")), (4, t("4", "4")), (8, t("8", "8"))];
+        segmented(ui, &mut self.library.every, &every);
+        let about = Tip(
+            t("القص على الإيقاع", "Cut to the beat"),
+            t(
+                "اختر كم ضربة تبقى كل لقطة. لا تُمدّد لقطة أطول من ملفها، ويمكنك التراجع",
+                "Pick how many beats each clip stays. No clip gets longer than its file, and you can undo it",
+            ),
+            "",
+        );
+        let text = t("رتّب اللقطات على الإيقاع", "Arrange clips on the beat");
+        if button(ui, Some(icons::BEAT), text, true, width, about).clicked() {
+            self.cut_to_beat(ui.ctx());
+        }
+    }
+
+    /// Arranges the row of the selected clip, or the row with the most videos and pictures.
+    fn cut_to_beat(&mut self, ctx: &egui::Context) {
+        let visual = |l: &&Layer| matches!(l.content, Content::Video { .. } | Content::Image { .. });
+        let chosen = self.current().filter(visual).map(|l| l.id);
+        let many = |l: &&Layer| self.project.layers.iter().filter(|o| o.row() == l.row()).count();
+        let id = chosen.or_else(|| self.project.layers.iter().filter(visual).max_by_key(many).map(|l| l.id));
+        let Some(id) = id else {
+            return self.note(t("أضف فيديوهات أو صورًا أولًا", "Add videos or pictures first"));
+        };
+        let Some(music) = rhythm::music(&self.project).cloned() else {
+            return self.note(t("ضع الموسيقى في الخط الزمني أولًا", "Put the music on the timeline first"));
+        };
+        let Some(path) = file_of(&music).map(str::to_string) else { return };
+        let Some(found) = self.beats(&path, ctx) else {
+            return self
+                .note(t("يستمع إلى الموسيقى الآن، جرّب بعد لحظة", "Listening to the music, try again in a moment"));
+        };
+        let cut = found.and_then(|beats| {
+            rhythm::cut(&self.project, self.store.dir(), id, &rhythm::in_project(&music, &beats), self.library.every)
+        });
+        match cut {
+            Ok((command, met)) => {
+                self.change(command);
+                let text = if rtl() {
+                    format!("لقطات تنتهي مع ضربة: {met}")
+                } else {
+                    format!("Clips that end on a beat: {met}")
+                };
+                self.toast(Kind::Good, text, None);
+            }
+            Err(e) => self.fail(e),
+        }
     }
 
     fn remove_silences(&mut self, l: &Layer, ctx: &egui::Context) {

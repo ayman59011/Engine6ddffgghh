@@ -37,6 +37,14 @@ pub struct Caption {
     pub text: String,
 }
 
+/// Where a layer goes in time.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct Place {
+    pub id: u64,
+    pub start: f32,
+    pub end: f32,
+}
+
 /// One edit. The window and AI apps change a project only through these.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -189,6 +197,10 @@ pub enum Command {
     Group {
         ids: Vec<u64>,
         on: bool,
+    },
+    /// Gives layers new times at once. Each keeps the start of its file and is made shorter or longer at its end.
+    Arrange {
+        places: Vec<Place>,
     },
     /// Keeps only these parts of a layer, as [start, end] in project seconds, and closes the gaps.
     KeepRanges {
@@ -802,6 +814,26 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             p.next_id += u64::from(on);
             p.layers.iter_mut().filter(|l| ids.contains(&l.id)).for_each(|l| l.group = group);
             end_lone_groups(p);
+        }
+        Command::Arrange { places } => {
+            let mut next = p.clone();
+            for Place { id, start, end } in places {
+                let plain = |start, end| Command::UpdateLayer {
+                    id,
+                    name: None,
+                    content: None,
+                    start,
+                    end,
+                    visible: None,
+                    blend: None,
+                };
+                check_times(start, end)?;
+                let from = next.layers[index_of(&next, id)?].start;
+                apply(&mut next, plain(None, Some(from + end - start)))?;
+                let long = next.layers[index_of(&next, id)?].end - from;
+                apply(&mut next, plain(Some(start), Some(start + long)))?;
+            }
+            *p = next;
         }
         Command::KeepRanges { id, mut ranges } => {
             let layer = p.layers[index_of(p, id)?].clone();

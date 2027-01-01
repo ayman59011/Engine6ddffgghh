@@ -3,6 +3,7 @@ use super::lang::{layer_name, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{icons, inspector::look_of, library::file_of, lock, update, App, Kind};
+use crate::rhythm;
 use eframe::egui::{self, pos2, vec2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 use studio_core::*;
 use studio_render::audio::PEAKS_PER_SECOND;
@@ -18,6 +19,8 @@ pub struct State {
     /// Seconds at the left edge.
     from: f32,
     snap: bool,
+    /// Shows the beats of music and sticks to them.
+    beats: bool,
     drag: Option<Drag>,
     /// Layer, the time a keyframe had, and where it is now.
     key: Option<(u64, f32, f32)>,
@@ -27,7 +30,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { zoom: 0.0, from: 0.0, snap: true, drag: None, key: None, boxed: None }
+        Self { zoom: 0.0, from: 0.0, snap: true, beats: true, drag: None, key: None, boxed: None }
     }
 }
 
@@ -277,6 +280,17 @@ impl App {
             );
             if icon_button(ui, icons::SNAP, self.timeline.snap, about).clicked() {
                 self.timeline.snap = !self.timeline.snap;
+            }
+            let about = Tip(
+                t("الإيقاع", "Beats"),
+                t(
+                    "يعرض ضربات الموسيقى نقاطًا على مقطعها، وتلتصق بها المقاطع أثناء السحب",
+                    "Shows the beats as dots on the music, and clips stick to them while dragging",
+                ),
+                "",
+            );
+            if icon_button(ui, icons::BEAT, self.timeline.beats, about).clicked() {
+                self.timeline.beats = !self.timeline.beats;
             }
             let about =
                 Tip(t("تصغير الخط الزمني", "Zoom out"), t("أو Ctrl مع عجلة الماوس", "Or Ctrl and the mouse wheel"), "");
@@ -560,6 +574,19 @@ impl App {
             }
             x += 2.0;
         }
+        if !video && self.timeline.beats {
+            let Some(Ok(beats)) = self.beats(&path, ui.ctx()) else { return };
+            let times = rhythm::in_project(l, &beats);
+            // Zoomed far out, the dots would be a line.
+            let step = (9.0 * times.len() as f32 / ((l.end - l.start) * scale.per_second)).ceil().max(1.0);
+            let step = (step as usize).next_power_of_two();
+            for t in times.iter().step_by(step) {
+                let x = scale.x(*t);
+                if x >= seen.min.x && x <= seen.max.x {
+                    painter.circle_filled(pos2(x, bar.max.y - 5.0), 2.3, KEY);
+                }
+            }
+        }
     }
 
     /// Keyframes of the selected clip, which can be dragged in time.
@@ -648,10 +675,19 @@ impl App {
         let moved = scale.t(p.x) - drag.time;
         let busy: Vec<u64> = drag.from.iter().map(|f| f.0).collect();
         let snapping = self.timeline.snap && !ui.input(|i| i.modifiers.alt);
+        let beats = if snapping && self.timeline.beats { self.beat_times(ui.ctx()) } else { Vec::new() };
+        // A song that is being moved does not stick to itself.
+        let music =
+            busy.iter().filter_map(|id| self.project.layer(*id)).any(|l| matches!(l.content, Content::Audio { .. }));
+        let beats = if music { Vec::new() } else { beats };
         // Distance to the nearest edge worth sticking to.
         let near = |t: f32| {
             let others = self.project.layers.iter().filter(|l| !busy.contains(&l.id)).flat_map(|l| [l.start, l.end]);
-            let marks = [0.0, self.project.duration, self.time].into_iter().chain(others).map(|s| s - t);
+            let marks = [0.0, self.project.duration, self.time]
+                .into_iter()
+                .chain(others)
+                .chain(beats.iter().copied())
+                .map(|s| s - t);
             marks.filter(|d| snapping && d.abs() * scale.per_second <= 8.0).min_by(|a, b| a.abs().total_cmp(&b.abs()))
         };
         // Trimming stops at the next clip of the row.

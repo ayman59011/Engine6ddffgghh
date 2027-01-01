@@ -20,7 +20,7 @@ mod widgets;
 mod work;
 mod worker;
 
-use crate::{current, facts, files, report};
+use crate::{current, facts, files, report, rhythm};
 use eframe::egui;
 use lang::t;
 use std::collections::HashMap;
@@ -164,6 +164,7 @@ pub struct App {
     /// Sound of the playback in progress.
     sound: Option<Sound>,
     waves: HashMap<PathBuf, Wave>,
+    beats: HashMap<PathBuf, Beats>,
     section: Section,
     library: library::State,
     inspector: inspector::State,
@@ -192,6 +193,9 @@ struct Sound {
 
 /// Loudness of a file, filled in by a background thread.
 type Wave = Arc<Mutex<Option<Vec<f32>>>>;
+
+/// Beats of a file, filled in by a background thread.
+type Beats = Arc<Mutex<Option<Result<Vec<f32>, String>>>>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -248,6 +252,7 @@ impl App {
             checked: Instant::now(),
             sound: None,
             waves: HashMap::new(),
+            beats: HashMap::new(),
             section: Section::Media,
             library: library::State::default(),
             inspector: inspector::State::default(),
@@ -539,6 +544,38 @@ impl App {
                 wave
             })
             .clone()
+    }
+
+    /// Beats of a music file, or None while it is listened to.
+    fn beats(&mut self, path: &str, ctx: &egui::Context) -> Option<Result<Vec<f32>, String>> {
+        let file = self.store.dir().join(path);
+        let start = || {
+            let beats = Beats::default();
+            let (out, ctx, file) = (beats.clone(), ctx.clone(), file.clone());
+            std::thread::spawn(move || {
+                let found = studio_render::beats::find(&file);
+                *lock(&out) = Some(found);
+                ctx.request_repaint();
+            });
+            beats
+        };
+        let beats = self.beats.entry(file.clone()).or_insert_with(start);
+        let found = lock(beats).clone();
+        found
+    }
+
+    /// Beats in project time of every sound that is heard, as far as they are known.
+    fn beat_times(&mut self, ctx: &egui::Context) -> Vec<f32> {
+        let sound = |l: &&Layer| matches!(l.content, Content::Audio { .. }) && !l.muted && l.freeze.is_none();
+        let layers: Vec<Layer> = self.project.layers.iter().filter(sound).cloned().collect();
+        let mut times = Vec::new();
+        for l in layers {
+            let Some(path) = library::file_of(&l).map(str::to_string) else { continue };
+            if let Some(Ok(beats)) = self.beats(&path, ctx) {
+                times.extend(rhythm::in_project(&l, &beats));
+            }
+        }
+        times
     }
 
     /// Cuts the selected layers at the playhead, or every layer there if none is selected.

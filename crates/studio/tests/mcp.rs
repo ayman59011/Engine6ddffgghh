@@ -19,6 +19,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
         names,
         [
             "cut_out_people",
+            "cut_to_beat",
             "edit",
             "export",
             "get_project",
