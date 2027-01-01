@@ -3,12 +3,12 @@ use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, lock, App, Kind, Section, Tools};
-use crate::facts;
+use crate::{facts, files};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Ui};
 use std::path::PathBuf;
 use std::time::SystemTime;
 use studio_core::*;
-use studio_render::{audio, media};
+use studio_render::media;
 
 /// Earlier projects, and when they were read.
 type Recent = (f64, Vec<(Store, Project, Option<SystemTime>)>);
@@ -163,7 +163,7 @@ impl App {
     /// Offers to install ffmpeg when it is missing.
     pub(super) fn tools_notice(&mut self, ui: &mut Ui) {
         let state = *lock(&self.tools);
-        if matches!(state, Tools::Ready | Tools::Checking) {
+        if matches!(state, Tools::Ready | Tools::Installed | Tools::Checking) {
             return;
         }
         notice(ui, ACCENT_SOFT, |ui| {
@@ -218,7 +218,7 @@ impl App {
             if !found {
                 crate::report::log(&format!("winget: {result:?}"));
             }
-            *lock(&tools) = if found { Tools::Ready } else { Tools::Missing };
+            *lock(&tools) = if found { Tools::Installed } else { Tools::Missing };
             ctx.request_repaint();
         });
     }
@@ -516,15 +516,10 @@ impl App {
             self.note(t("يقرأ الصوت الآن، جرّب بعد لحظة", "Reading the sound, try again in a moment"));
             return;
         };
-        // Quiet is measured against how loud this file is.
-        let loudest = peaks.iter().copied().fold(0.0, f32::max);
-        let ranges = audio::spoken(l, &peaks, (loudest * 0.06).max(0.008), 0.35);
-        let kept: f32 = ranges.iter().map(|r| r[1].min(l.end) - r[0].max(l.start)).sum();
-        let gone = (l.end - l.start - kept).max(0.0);
-        if ranges.is_empty() || gone < 0.2 {
+        let Some((ranges, gone)) = files::without_silence(l, &peaks) else {
             self.note(t("لا توجد سكتات واضحة في هذا المقطع", "There are no clear silences in this clip"));
             return;
-        }
+        };
         self.change(Command::KeepRanges { id: l.id, ranges });
         let text = if rtl() {
             format!("حُذف {gone:.1} ثانية من الصمت")

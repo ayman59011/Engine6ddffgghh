@@ -71,6 +71,10 @@ struct Row {
     rect: Rect,
 }
 
+fn overlap(a: &Layer, b: &Layer) -> bool {
+    a.start < b.end - 0.02 && b.start < a.end - 0.02
+}
+
 fn height(layers: &[Layer]) -> f32 {
     let has = |f: fn(&Content) -> bool| layers.iter().any(|l| f(&l.content));
     if has(|c| matches!(c, Content::Video { .. } | Content::Image { .. })) {
@@ -597,7 +601,11 @@ impl App {
         let sideways = (p.y - drag.pressed.y).abs() > 12.0 && drag.part == Part::Body && drag.from.len() == 1;
         // Sound stays apart from pictures.
         let sound = |r: &Row| r.layers.iter().all(|l| matches!(l.content, Content::Audio { .. }));
-        let fits = other.filter(|r| home.is_some_and(|h| sound(h) == sound(r)));
+        let clear = |r: &Row| {
+            let moving = |f: &(u64, f32, f32)| self.project.layer(f.0);
+            drag.from.iter().filter_map(moving).all(|a| !r.layers.iter().any(|b| a.id != b.id && overlap(a, b)))
+        };
+        let fits = other.filter(|r| home.is_some_and(|h| sound(h) == sound(r)) && clear(r));
         if !ui.input(|i| i.pointer.primary_down()) {
             self.timeline.drag = None;
             if sideways {
@@ -606,6 +614,14 @@ impl App {
                 } else if over.is_none() && home.is_some_and(|h| h.layers.len() > 1) {
                     self.change(Command::JoinRow { id: drag.id, with: None });
                 }
+            }
+            // A clip let go on top of another in its row would hide it, so it gets its own row.
+            if drag.part == Part::Body {
+                let all = &self.project.layers;
+                let covers = |l: &&Layer| all.iter().any(|o| o.id != l.id && o.row() == l.row() && overlap(l, o));
+                let moved = all.iter().filter(|l| drag.from.iter().any(|f| f.0 == l.id));
+                let commands = moved.filter(covers).map(|l| Command::JoinRow { id: l.id, with: None }).collect();
+                self.change_all(commands);
             }
             return;
         }
@@ -622,6 +638,17 @@ impl App {
             let marks = [0.0, self.project.duration, self.time].into_iter().chain(others).map(|s| s - t);
             marks.filter(|d| snapping && d.abs() * scale.per_second <= 8.0).min_by(|a, b| a.abs().total_cmp(&b.abs()))
         };
+        // Trimming stops at the next clip of the row.
+        let others = home.iter().flat_map(|r| &r.layers).filter(|l| l.id != drag.id);
+        let (mut low, mut high) = (0.0f32, MAX_SECONDS);
+        for l in others {
+            if l.end <= start + 1e-3 {
+                low = low.max(l.end);
+            }
+            if l.start >= end - 1e-3 {
+                high = high.min(l.start);
+            }
+        }
         let mut stuck = None;
         let mut commands = Vec::new();
         let mut set = |id: u64, s: f32, e: f32| {
@@ -638,7 +665,7 @@ impl App {
                     to += d;
                     stuck = Some(to);
                 }
-                set(drag.id, to.clamp(0.0, (end - 0.05).max(0.0)), end);
+                set(drag.id, to.clamp(low, (end - 0.05).max(low)), end);
             }
             Part::End => {
                 let mut to = end + moved;
@@ -646,7 +673,7 @@ impl App {
                     to += d;
                     stuck = Some(to);
                 }
-                set(drag.id, start, to.clamp(start + 0.05, MAX_SECONDS));
+                set(drag.id, start, to.clamp(start + 0.05, high.max(start + 0.05)));
             }
             Part::Body => {
                 let mut by = moved;

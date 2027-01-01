@@ -162,7 +162,7 @@ impl App {
             self.set_language(english);
         }
         ui.add_space(8.0);
-        self.link_page(ui);
+        self.claude_settings(ui);
         ui.add_space(8.0);
         label(ui, t("أدوات الفيديو", "Video tools"), 15.0, TEXT);
         if *lock(&self.tools) == Tools::Ready {

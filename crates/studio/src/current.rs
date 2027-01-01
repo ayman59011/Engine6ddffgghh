@@ -42,8 +42,8 @@ pub struct Settings {
     pub english: bool,
     /// The user has read what the assistant sends.
     pub assistant_agreed: bool,
-    /// The assistant works with an API key even if Claude Code is there.
-    pub prefer_key: bool,
+    /// The Claude model of the assistant; empty for the usual one.
+    pub model: String,
 }
 
 impl Settings {

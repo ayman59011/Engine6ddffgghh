@@ -123,6 +123,8 @@ struct Toast {
 /// Whether ffmpeg is there, or being installed.
 #[derive(Clone, Copy, PartialEq)]
 enum Tools {
+    /// Just now, so that pictures which failed before are made again.
+    Installed,
     Checking,
     Ready,
     Missing,
@@ -249,6 +251,7 @@ impl App {
             store,
         };
         app.check_tools(&cc.egui_ctx);
+        std::thread::spawn(crate::connect::refresh);
         Ok(app)
     }
 
@@ -288,6 +291,7 @@ impl App {
         match Store::open(path).and_then(|s| current::set(&s).map(|_| s)) {
             Ok(s) => {
                 self.store = s;
+                self.forget_chat();
                 self.draft.clear();
                 self.selected.clear();
                 self.time = 0.0;
@@ -778,6 +782,10 @@ impl eframe::App for App {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(300));
         self.thumbs.update(&ctx);
+        if *lock(&self.tools) == Tools::Installed {
+            *lock(&self.tools) = Tools::Ready;
+            self.thumbs.retry();
+        }
         self.follow_assistant(&ctx);
 
         let now = Instant::now();

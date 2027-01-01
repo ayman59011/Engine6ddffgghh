@@ -46,3 +46,13 @@ pub fn duration(seconds: f32) -> Command {
     let duration = Some(seconds.min(MAX_SECONDS));
     Command::SetCanvas { name: None, width: None, height: None, fps: None, duration, background: None }
 }
+
+/// The parts of a clip that are not silent, and how many seconds the silent ones take.
+pub fn without_silence(l: &Layer, peaks: &[f32]) -> Option<(Vec<[f32; 2]>, f32)> {
+    // Quiet is measured against how loud this file is.
+    let loudest = peaks.iter().copied().fold(0.0, f32::max);
+    let ranges = studio_render::audio::spoken(l, peaks, (loudest * 0.06).max(0.008), 0.35);
+    let kept: f32 = ranges.iter().map(|r| r[1].min(l.end) - r[0].max(l.start)).sum();
+    let gone = (l.end - l.start - kept).max(0.0);
+    (!ranges.is_empty() && gone >= 0.2).then_some((ranges, gone))
+}

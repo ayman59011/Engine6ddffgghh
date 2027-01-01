@@ -9,18 +9,23 @@ studio-render = { path = "../render" }
 eframe = { version = "0.38", features = ["glow"] }
 rfd = "0.18"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "macros"] }
-tokio = { version = "1", features = ["rt", "io-std", "macros"] }
+tokio = { version = "1", features = ["rt", "io-std", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 tiny-skia = "0.12"
 cpal = "0.18"
 unicode-bidi = "0.3"
 cosmic-text = "0.19"
+anthropic = { version = "0.5", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 [dev-dependencies]
+tiny_http = "0.12"
 rmcp = { version = "3.17", default-features = false, features = ["client", "server", "transport-io", "transport-child-process"] }
 tokio = { version = "1", features = ["rt", "macros", "process"] }
 

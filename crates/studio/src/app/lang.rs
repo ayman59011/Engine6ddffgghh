@@ -142,6 +142,8 @@ pub fn explain(message: &str) -> String {
         ("at most 500 layers", "وصل المشروع إلى حد 500 طبقة"),
         ("colour", "اكتب اللون بهذا الشكل: ‎#ff8800"),
         ("cannot read", "تعذّرت قراءة ملف المشروع"),
+        ("claude desktop is missing", "لم أجد تطبيق Claude على هذا الجهاز"),
+        ("claude settings are damaged", "ملف إعدادات Claude تالف، فلم أغيّر فيه شيئًا"),
         ("not a media file", "هذا الملف ليس فيديو ولا صوتًا"),
     ];
     match known.iter().find(|(part, _)| message.contains(part)) {

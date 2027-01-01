@@ -94,6 +94,20 @@ impl Store {
         Ok((project, created))
     }
 
+    /// Puts an earlier version back as one undo step.
+    pub fn restore(&self, earlier: &Project) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let before = self.load()?;
+        if *earlier == before {
+            return Ok(());
+        }
+        let mut h = self.history()?;
+        h.undo.push(before);
+        h.redo.clear();
+        self.write_history(&h)?;
+        self.write(earlier)
+    }
+
     pub fn undo(&self) -> Result<Project, String> {
         self.travel(false)
     }

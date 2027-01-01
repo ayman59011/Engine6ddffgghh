@@ -4,11 +4,14 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod chat;
+mod connect;
 mod current;
 mod facts;
 mod files;
 mod mcp;
 mod report;
+mod tools;
 
 use std::path::PathBuf;
 use studio_core::Store;
