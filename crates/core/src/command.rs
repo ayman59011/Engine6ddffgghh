@@ -319,6 +319,19 @@ fn check_content(c: &Content) -> Result<(), String> {
             }
             check_color(color)
         }
+        Content::Particles(p) => {
+            if !side(p.width) || !side(p.height) {
+                return Err("shape size is out of range".into());
+            }
+            let fine = (0.0..=1.0).contains(&p.amount)
+                && (0.0..=5.0).contains(&p.speed)
+                && (0.1..=5.0).contains(&p.size)
+                && (-2.0..=2.0).contains(&p.wind);
+            if !fine {
+                return Err("particles need an amount of 0 to 1, speed 0 to 5, size 0.1 to 5, wind -2 to 2".into());
+            }
+            check_color(&p.color)
+        }
         Content::Drawing { width, height, strokes } => {
             if !side(*width) || !side(*height) || strokes.iter().map(|s| s.points.len()).sum::<usize>() > 200_000 {
                 return Err("the drawing is too large".into());
@@ -384,6 +397,7 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         Content::Shape { .. } => "Shape",
         Content::Drawing { .. } => "Drawing",
         Content::Text { .. } => "Text",
+        Content::Particles(_) => "Particles",
         Content::Image { .. } => "Image",
         Content::Video { .. } => "Video",
         Content::Audio { .. } => "Audio",

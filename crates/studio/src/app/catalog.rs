@@ -259,6 +259,34 @@ pub fn shapes(side: f32, color: &str) -> Vec<(Content, &'static str)> {
     all
 }
 
+pub fn particle(k: ParticleKind) -> &'static str {
+    match k {
+        ParticleKind::Snow => t("ثلج", "Snow"),
+        ParticleKind::Rain => t("مطر", "Rain"),
+        ParticleKind::Sparks => t("شرر", "Sparks"),
+        ParticleKind::Confetti => t("قصاصات ملونة", "Confetti"),
+        ParticleKind::Dust => t("غبار مضيء", "Glimmer"),
+        ParticleKind::Bubbles => t("فقاعات", "Bubbles"),
+        ParticleKind::Smoke => t("دخان", "Smoke"),
+    }
+}
+
+/// Each kind as it is added to a canvas of this size.
+pub fn particles(width: f32, height: f32) -> [Particles; 7] {
+    ParticleKind::ALL.map(|kind| {
+        let (color, amount, wind) = match kind {
+            ParticleKind::Snow => ("#ffffff", 0.4, 0.1),
+            ParticleKind::Rain => ("#cfe3ff", 0.45, 0.12),
+            ParticleKind::Sparks => ("#ff9a3c", 0.4, 0.1),
+            ParticleKind::Confetti => ("#ffffff", 0.35, 0.0),
+            ParticleKind::Dust => ("#ffe9b0", 0.4, 0.15),
+            ParticleKind::Bubbles => ("#ffffff", 0.35, 0.0),
+            ParticleKind::Smoke => ("#d8dbe2", 0.5, 0.15),
+        };
+        Particles { kind, width, height, color: color.into(), amount, wind, ..Particles::default() }
+    })
+}
+
 /// Ready changes of speed: part of the clip (0 to 1) and the speed there.
 pub fn paces() -> [(&'static str, &'static [(f32, f32)]); 5] {
     [

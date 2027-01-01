@@ -401,3 +401,25 @@ fn what_was_erased_can_come_back() {
     let bad = Command::SetErased { id, erased: vec![Wipe { points: Vec::new(), ..wipe(0.1, 0.0, false) }] };
     assert!(apply(&mut p, bad).is_err());
 }
+
+#[test]
+fn particles_depend_on_the_moment_alone() {
+    for kind in ParticleKind::ALL {
+        let mut p = Project { width: 320, height: 180, ..small() };
+        let all = Particles { kind, width: 320.0, height: 180.0, size: 3.0, ..Particles::default() };
+        let id = add(&mut p, Content::Particles(all.clone()));
+        let frame = |r: &mut Renderer, p: &Project, t: f32| r.frame(p, t, 1.0).unwrap().data().to_vec();
+        let mut r = Renderer::new(".");
+        let (early, late) = (frame(&mut r, &p, 0.2), frame(&mut r, &p, 0.7));
+        assert!(early != late, "{kind:?} moves");
+        assert!(late.chunks(4).filter(|c| c[0] > 20 || c[1] > 20).count() > 60, "{kind:?} shows");
+        // Going back, or starting there, is the same picture.
+        assert!(frame(&mut r, &p, 0.2) == early && frame(&mut Renderer::new("."), &p, 0.7) == late, "{kind:?}");
+        // So is the second part of a clip that was cut.
+        apply(&mut p, Command::Split { id, t: 0.5 }).unwrap();
+        assert!(frame(&mut r, &p, 0.7) == late, "{kind:?}");
+        let mut none = small();
+        add(&mut none, Content::Particles(Particles { amount: 0.0, ..all }));
+        assert!(frame(&mut r, &none, 0.5).chunks(4).all(|c| c[..3] == [0, 0, 0]), "{kind:?}");
+    }
+}

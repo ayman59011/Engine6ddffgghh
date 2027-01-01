@@ -537,6 +537,8 @@ pub enum Content {
         height: f32,
         strokes: Vec<Stroke>,
     },
+    /// Snow, rain, sparks and the like, moving over an area.
+    Particles(Particles),
     Image {
         path: String,
     },
@@ -554,6 +556,63 @@ pub enum Content {
         #[serde(default = "one")]
         volume: f32,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleKind {
+    #[default]
+    Snow,
+    Rain,
+    /// Glowing, rising from below.
+    Sparks,
+    /// Coloured paper; it brings its own colours.
+    Confetti,
+    /// Glimmers that come and go.
+    Dust,
+    Bubbles,
+    Smoke,
+}
+
+impl ParticleKind {
+    pub const ALL: [ParticleKind; 7] =
+        [Self::Snow, Self::Rain, Self::Sparks, Self::Confetti, Self::Dust, Self::Bubbles, Self::Smoke];
+}
+
+/// Many small things that move by themselves. Give it the size of the canvas to fill it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Particles {
+    pub kind: ParticleKind,
+    pub width: f32,
+    pub height: f32,
+    pub color: String,
+    /// 0 to 1.
+    pub amount: f32,
+    /// 1 is usual, 0 stands still, up to 5.
+    pub speed: f32,
+    /// 1 is usual, 0.1 to 5.
+    pub size: f32,
+    /// Sideways, -2 to 2; 1 goes as far to the right as down.
+    pub wind: f32,
+    /// Another number spreads them differently.
+    pub seed: u32,
+}
+
+impl Default for Particles {
+    fn default() -> Self {
+        Self {
+            kind: ParticleKind::Snow,
+            width: 1920.0,
+            height: 1080.0,
+            color: "#ffffff".into(),
+            amount: 0.4,
+            speed: 1.0,
+            size: 1.0,
+            wind: 0.1,
+            seed: 1,
+        }
+    }
 }
 
 impl Default for Content {

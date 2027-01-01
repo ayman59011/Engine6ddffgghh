@@ -89,6 +89,7 @@ pub const ROW_UP: char = '\u{edf6}';
 pub const BACK: char = '\u{e058}';
 pub const FORWARD: char = '\u{e06c}';
 pub const PALETTE: char = '\u{e6c8}';
+pub const PARTICLES: char = '\u{e5aa}';
 pub const POINTS: char = '\u{e6d0}';
 pub const LASSO: char = '\u{edc6}';
 pub const TARGET: char = '\u{e1d6}';

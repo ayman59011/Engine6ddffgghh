@@ -236,7 +236,10 @@ impl App {
                 self.change(c);
             }
         });
-        let drawn = !matches!(l.content, Content::Video { .. } | Content::Image { .. } | Content::Drawing { .. });
+        let drawn = !matches!(
+            l.content,
+            Content::Video { .. } | Content::Image { .. } | Content::Drawing { .. } | Content::Particles(_)
+        );
         if drawn {
             self.gradient(ui, l);
         }
@@ -357,6 +360,31 @@ impl App {
                 changed |= number(ui, t("العرض", "Width"), width, 2.0..=side * 1.5, side * 0.2, "");
                 changed |= number(ui, t("الارتفاع", "Height"), height, 2.0..=side * 1.5, side * 0.2, "");
                 changed |= color(ui, t("اللون", "Colour"), shade);
+            }
+            Content::Particles(p) => {
+                let kinds = ParticleKind::ALL.map(|k| (k, catalog::particle(k).to_string()));
+                changed |= choose(ui, t("النوع", "Kind"), &mut p.kind, &kinds);
+                let mut amount = p.amount * 100.0;
+                if number(ui, t("الكمية", "Amount"), &mut amount, 0.0..=100.0, 40.0, "%") {
+                    p.amount = amount / 100.0;
+                    changed = true;
+                }
+                changed |= number(ui, t("السرعة", "Speed"), &mut p.speed, 0.0..=5.0, 1.0, "");
+                changed |= number(ui, t("الحجم", "Size"), &mut p.size, 0.1..=5.0, 1.0, "");
+                changed |= number(ui, t("الريح", "Wind"), &mut p.wind, -2.0..=2.0, 0.1, "");
+                if p.kind != ParticleKind::Confetti {
+                    changed |= color(ui, t("اللون", "Colour"), &mut p.color);
+                }
+                let about = Tip(
+                    t("وزّعها من جديد", "Spread again"),
+                    t("يغيّر أماكنها ويبقى كل شيء آخر", "Puts them in other places and keeps the rest"),
+                    "",
+                );
+                let width = ui.available_width();
+                if button(ui, Some(icons::ROTATE), about.0, false, width, about).clicked() {
+                    p.seed = p.seed.wrapping_add(1);
+                    changed = true;
+                }
             }
             _ => {}
         }
@@ -977,6 +1005,7 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Audio { .. } => (icons::AUDIO, rgb(36, 117, 78)),
         Content::Text { .. } => (icons::TEXT, rgb(158, 104, 38)),
         Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
+        Content::Particles(_) => (icons::PARTICLES, rgb(70, 92, 140)),
         _ => (icons::SHAPES, rgb(112, 78, 160)),
     }
 }

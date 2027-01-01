@@ -317,7 +317,12 @@ impl App {
 
     fn hit(&self, p: Vec2) -> Option<u64> {
         let t = self.time;
-        self.project.layers.iter().rev().filter(|l| l.active(t) && !l.locked).find_map(|l| {
+        let open = |airy: bool| {
+            let fits = move |l: &&Layer| matches!(l.content, Content::Particles(_)) == airy;
+            self.project.layers.iter().rev().filter(move |l| l.active(t) && !l.locked).filter(fits)
+        };
+        // Snow over the whole picture must not hide what lies under it from the pointer.
+        open(false).chain(open(true)).find_map(|l| {
             let (w, h) = self.worker.size_of(l.id)?;
             // The pointer in the layer's own unturned coordinates.
             let d = p - vec2(l.x.at(t), l.y.at(t));

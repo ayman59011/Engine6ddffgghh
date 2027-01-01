@@ -181,6 +181,7 @@ pub fn layer_name(name: &str) -> String {
         "Shape" => "شكل",
         "Drawing" => "رسم",
         "Text" => "نص",
+        "Particles" => "جسيمات",
         "Image" => "صورة",
         "Video" => "فيديو",
         "Audio" => "صوت",

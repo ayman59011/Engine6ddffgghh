@@ -42,12 +42,15 @@ impl Renderer {
         let canvas = (p.width as f32, p.height as f32);
         let mut found = Vec::new();
         for l in p.layers.iter().filter(|l| l.visible && l.mask.is_none()) {
-            if !matches!(l.content, Content::Video { .. } | Content::Image { .. } | Content::Rect { .. }) {
+            if !matches!(
+                l.content,
+                Content::Video { .. } | Content::Image { .. } | Content::Rect { .. } | Content::Particles(_)
+            ) {
                 continue;
             }
             // A smaller picture is enough to know the size, give or take a pixel.
             let Some((_, size, _)) = self.look(p, l, l.start, 0.5)? else { continue };
-            let picture = !matches!(l.content, Content::Rect { .. });
+            let picture = !matches!(l.content, Content::Rect { .. } | Content::Particles(_));
             let fits = picture && room(l, size, canvas, canvas).is_some_and(|k| (k - 1.0).abs() < 0.01);
             if fits || covers(l, size, canvas, canvas, 1.0, 2.0) {
                 found.push((l.id, size));

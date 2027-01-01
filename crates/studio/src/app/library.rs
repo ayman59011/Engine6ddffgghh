@@ -397,6 +397,38 @@ impl App {
             let layer = LayerSpec { content, start: Some(start), end: Some(end), ..LayerSpec::default() };
             self.change(Command::AddLayer { layer });
         }
+        let (w, h) = (self.project.width as f32, self.project.height as f32);
+        let all = catalog::particles(w, h);
+        let mut add = None;
+        section(ui, t("جسيمات", "Particles"), true, |ui| {
+            hint(ui, t("تتحرك فوق الفيديو كله", "They move over the whole video"));
+            grid(ui, all.len(), 78.0, 86.0, |ui, i, rect, response| {
+                let kind = all[i].kind;
+                let picture =
+                    self.thumbs.design(ui.ctx(), &format!("particles:{kind:?}"), 1.0, response.hovered(), || {
+                        let mut p =
+                            Project { width: 320, height: 260, background: "#1a2436".into(), ..Project::default() };
+                        p.duration = 5.0;
+                        let mut content = catalog::particles(320.0, 260.0)[i].clone();
+                        content.size = 2.4;
+                        content.amount *= 0.4;
+                        let content = Content::Particles(content);
+                        let _ =
+                            apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } });
+                        p
+                    });
+                card(ui, rect, &response, picture, catalog::particle(kind), false);
+                if response.clicked() {
+                    add = Some(i);
+                }
+            });
+        });
+        if let Some(i) = add {
+            let (start, end) = self.slot();
+            let content = Content::Particles(all[i].clone());
+            let layer = LayerSpec { content, start: Some(start), end: Some(end), ..LayerSpec::default() };
+            self.change(Command::AddLayer { layer });
+        }
         section(ui, t("رسم حر", "Freehand"), true, |ui| {
             hint(ui, t("شغّل الفرشاة ثم ارسم فوق الفيديو", "Turn the brush on, then draw on the picture"));
             let about = Tip(

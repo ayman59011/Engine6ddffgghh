@@ -7,6 +7,7 @@ mod export;
 pub mod fonts;
 pub mod lut;
 pub mod media;
+mod particles;
 mod shapes;
 mod sizes;
 pub mod steady;
@@ -214,6 +215,14 @@ impl Renderer {
                     key.frame = media::frame_number(at, p.fps);
                 }
             }
+            Content::Particles(_) => {
+                let needed = zoom * largest_scale(layer);
+                while key.density > 0.1 && key.density / 2.0 >= needed {
+                    key.density /= 2.0;
+                }
+                // They always move, in step with the project so that a cut clip goes on as before.
+                key.frame = seed;
+            }
             Content::Text { text, .. } => {
                 let st = &layer.text_style;
                 let part = ((t - layer.start) / st.reveal_seconds).clamp(0.0, 1.0);
@@ -333,6 +342,7 @@ impl Renderer {
                     other => other,
                 }
             }
+            Content::Particles(p) => particles::draw(p, key.frame as f32 / fps.max(1) as f32, key.density),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path), key.density)?),
             Content::Video { path, .. } => {
                 let file = resolve(&self.base, path);

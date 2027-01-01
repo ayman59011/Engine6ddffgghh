@@ -181,7 +181,7 @@ pub fn mask(pix: &mut Pixmap, m: &Mask) {
 }
 
 /// A number from 0 to 1 that looks random and is always the same for `a` and `b`.
-fn scatter(a: u32, b: u32) -> f32 {
+pub fn scatter(a: u32, b: u32) -> f32 {
     let mut x = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_add(1).wrapping_mul(0x85EB_CA77);
     x = (x ^ (x >> 15)).wrapping_mul(0xC2B2_AE3D);
     x = (x ^ (x >> 13)).wrapping_mul(0x27D4_EB2F);
