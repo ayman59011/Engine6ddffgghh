@@ -9,6 +9,7 @@ mod icons;
 mod inspector;
 mod lang;
 mod library;
+mod narration;
 mod pages;
 mod player;
 mod recorder;
@@ -198,6 +199,7 @@ pub struct App {
     tools: Arc<Mutex<Tools>>,
     assistant: assistant::State,
     speech: speech::State,
+    narration: narration::State,
     work: Option<work::Job>,
     /// How much shake to take out.
     smooth: u32,
@@ -311,6 +313,7 @@ impl App {
             tools: Arc::new(Mutex::new(Tools::Checking)),
             assistant: assistant::State::default(),
             speech: speech::State::default(),
+            narration: narration::State::default(),
             work: None,
             smooth: studio_render::steady::USUAL,
             larger: studio_render::enlarge::Way { by: 2, clean: false },
@@ -858,7 +861,7 @@ impl App {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
-        if ctx.egui_wants_keyboard_input() || self.dialog.is_open() {
+        if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
         if self.hand_keys(ctx) {

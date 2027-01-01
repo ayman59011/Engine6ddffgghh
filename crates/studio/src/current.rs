@@ -52,6 +52,8 @@ pub struct Settings {
     /// How speech is turned into subtitles; empty for the usual way.
     pub speech_model: String,
     pub speech_language: String,
+    /// The voice that reads texts aloud; empty for the first.
+    pub voice: String,
 }
 
 impl Settings {

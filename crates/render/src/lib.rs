@@ -9,6 +9,7 @@ mod fill;
 pub mod fonts;
 pub mod lut;
 pub mod media;
+mod numbers;
 mod particles;
 mod pdf;
 pub mod remove;
@@ -20,6 +21,7 @@ mod stretch;
 mod style;
 mod text;
 pub mod track;
+pub mod voice;
 
 pub use export::{export, hardware_encoder, Options};
 pub use pdf::{export_pdf, export_pictures, sharpness};

@@ -18,6 +18,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     assert_eq!(
         names,
         [
+            "caption_speech",
             "cut_out_people",
             "cut_to_beat",
             "edit",
@@ -29,6 +30,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
             "redo",
             "remove_object",
             "remove_silences",
+            "speak",
             "steady",
             "track",
             "undo"

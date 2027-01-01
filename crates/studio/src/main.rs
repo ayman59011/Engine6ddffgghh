@@ -10,6 +10,7 @@ mod connect;
 mod current;
 mod edited;
 mod facts;
+mod fetch;
 mod files;
 mod follow;
 mod mcp;
@@ -18,6 +19,7 @@ mod report;
 mod rhythm;
 mod speech;
 mod tools;
+mod voice;
 
 use std::path::PathBuf;
 use studio_core::Store;

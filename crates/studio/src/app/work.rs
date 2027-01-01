@@ -5,7 +5,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
-use crate::follow;
+use crate::{follow, voice};
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +15,8 @@ use studio_core::{pages, Project};
 enum Done {
     File(edited::Made),
     Path(follow::Found),
+    /// Speech, the second it goes to, and whether its words are shown.
+    Said(voice::Spoken, f32, bool),
 }
 
 #[derive(Default)]
@@ -40,6 +42,18 @@ impl App {
     pub(super) fn start_following(&mut self, ask: follow::Ask, ctx: egui::Context) {
         let name = t("يتتبّع العنصر", "Following");
         self.work_on(ask.video, name, ctx, move |p, base, tell| follow::find(p, base, ask, tell).map(Done::Path));
+    }
+
+    pub(super) fn start_reading(&mut self, wish: voice::Wish, subtitles: bool, ctx: egui::Context) {
+        let name = if voice::to_download(&wish.voice) > 0 {
+            t("ينزّل الصوت ثم ينطق", "Fetching the voice")
+        } else {
+            t("ينطق النص", "Reading aloud")
+        };
+        let at = self.time;
+        self.work_on(0, name, ctx, move |p, base, tell| {
+            voice::speak(p, base, &wish, tell).map(|s| Done::Said(s, at, subtitles))
+        });
     }
 
     fn work_on(
@@ -96,6 +110,7 @@ impl App {
                 crate::report::log(&e);
                 return self.fail(e);
             }
+            Ok(Done::Said(spoken, at, subtitles)) => return self.put_speech(&spoken, at, subtitles, same),
             Ok(Done::Path(found)) => return self.go_along(&found, id, there),
             Ok(Done::File(made)) => there.and_then(|p| p.layer(id).and_then(|l| made.replace(l, self.store.dir()))),
         };
@@ -113,6 +128,19 @@ impl App {
                 t("تم. الملف الأصلي باقٍ، ويمكنك التراجع", "Done. The original file is kept, and you can undo"),
                 None,
             );
+        }
+    }
+
+    fn put_speech(&mut self, spoken: &voice::Spoken, at: f32, subtitles: bool, same: bool) {
+        if !same || !self.project.page_ids().contains(&spoken.page) {
+            return self.note(t("تغيّر المشروع، فلم يُضف الصوت", "The project changed, so the speech was not added"));
+        }
+        self.open_page(spoken.page);
+        let commands = spoken.commands(&self.project, self.store.dir(), at, subtitles);
+        if self.change_all(commands).is_some() {
+            self.flush();
+            let text = t("أُضيف التعليق الصوتي عند المؤشر", "The speech was added at the playhead");
+            self.toast(Kind::Good, text, None);
         }
     }
 

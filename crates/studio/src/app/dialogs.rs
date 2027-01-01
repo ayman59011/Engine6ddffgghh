@@ -57,9 +57,6 @@ impl State {
         self.format = if design { "pdf" } else { "mp4" };
         self.pages_off.clear();
     }
-    pub fn is_open(&self) -> bool {
-        self.export || self.settings || self.keys || !self.missing.is_empty()
-    }
 }
 
 fn modal(ctx: &egui::Context, name: &str, width: f32, head: &str, add: impl FnOnce(&mut Ui)) -> bool {
@@ -93,6 +90,12 @@ impl App {
             let head = t("ترجمة تلقائية من الكلام", "Subtitles from speech");
             if modal(ctx, "speech", 440.0, head, |ui| self.speech_page(ui)) {
                 self.speech.open = false;
+            }
+        }
+        if self.narration.open {
+            let head = t("تعليق صوتي من نص", "Speech from text");
+            if modal(ctx, "narration", 460.0, head, |ui| self.narration_page(ui)) {
+                self.narration.open = false;
             }
         }
         if self.dialog.keys && modal(ctx, "keys", 440.0, t("اختصارات لوحة المفاتيح", "Keyboard shortcuts"), keys_page)

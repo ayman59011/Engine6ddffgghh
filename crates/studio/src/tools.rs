@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, follow, rhythm, speech};
+use crate::{current, edited, facts, files, follow, rhythm, speech, voice};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -15,7 +15,7 @@ times are in seconds, colours are #rrggbb or #rrggbbaa. Later layers are drawn o
 Videos, pictures and sounds the user added are listed under media; use their paths as they are. \
 Leave out the start, end and scale of a media layer to get its real length, fitted to the canvas. \
 Animate with keyframe commands, set_motion (repeating movement), set_transitions, and text_style.reveal. \
-Set duck on music with set_sound to lower it under speech, and denoise on noisy recordings. \
+Set duck on music with set_sound to lower it under speech, voice, and denoise on noisy recordings. \
 set_tone has the equaliser, pitch, echo, room and voices; for clear speech try bass -4, treble 3 and even 0.5. \
 Give slow motion to a moment with set_pace. Cut a clip with split, then remove_layer or ripple_delete the part that is not wanted. \
 Fill the picture with snow, rain, sparks, confetti, dust, bubbles or smoke with a particles layer of the canvas size. \
@@ -180,6 +180,34 @@ struct Enlarge {
     clean: bool,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct Speak {
+    /// What is said, up to 5000 letters. Write numbers as words, and end sentences with a full stop.
+    text: String,
+    /// ar, en, fr, es, de, it, pt, tr, hi, id, ru, vi, ja or ko. Leave out to go by the letters.
+    language: Option<String>,
+    /// M1 to M5 are men, F1 to F5 women.
+    #[serde(default = "first_voice")]
+    voice: String,
+    /// 0.7 to 1.5.
+    #[serde(default = "usual_speed")]
+    speed: f32,
+    /// Seconds on the project timeline.
+    #[serde(default)]
+    start: f32,
+    /// Also show the words as subtitles.
+    #[serde(default)]
+    subtitles: bool,
+}
+
+fn first_voice() -> String {
+    voice::NAMES[0].into()
+}
+
+fn usual_speed() -> f32 {
+    1.0
+}
+
 fn twice() -> u32 {
     2
 }
@@ -239,6 +267,11 @@ pub fn list(outside: bool) -> Vec<Tool> {
              canvas stays the same. It helps where the layer is shown larger than its own pixels. The added detail \
              is a guess: say so when there are faces or writing. A picture takes seconds to minutes; a video takes \
              seconds for every frame, so ask the user before enlarging one, and only short clips are accepted.",
+        ),
+        tool::<Speak>(
+            "speak",
+            "Read a text aloud with a computer voice and add it to the timeline, as a voice-over. Takes about a \
+             third of its length. Never use it to pose as a real person.",
         ),
         tool::<Export>(
             "export",
@@ -391,6 +424,29 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             store.edit(pages::on_page_of(&store.load()?, a.id, commands))?;
             let (from, to, lost) = found.seen(p.fps);
             text(json!({ "followed_from": from, "to": to, "whole_clip": !lost }))
+        }
+        "speak" => {
+            let args: Speak = read(args)?;
+            if voice::to_download(&args.voice) > 0 {
+                return Err("the voice model is not on this computer yet: the user downloads it once with the \
+                     'read a text aloud' button in the Audio section"
+                    .into());
+            }
+            if !(0.0..=studio_core::MAX_SECONDS).contains(&args.start) {
+                return Err("start must be 0 or later".into());
+            }
+            let language = args.language.unwrap_or_else(|| voice::guess(&args.text).into());
+            let wish = voice::Wish { text: args.text, language, voice: args.voice, speed: args.speed };
+            let (p, dir) = (store.load()?, store.dir().to_path_buf());
+            // A voice's small file may still be fetched, which the thread that serves the tools cannot do.
+            let spoken = std::thread::scope(|s| {
+                s.spawn(|| voice::speak(&p, &dir, &wish, &mut |_| !stop.load(Ordering::Relaxed))).join()
+            })
+            .map_err(|_| "reading aloud failed")??;
+            let commands = spoken.commands(&store.load()?, store.dir(), args.start, args.subtitles);
+            let (p, created) = store.edit(commands)?;
+            let layer = created.last().and_then(|id| p.layer(*id));
+            text(json!({ "id": layer.map(|l| l.id), "start": args.start, "end": layer.map(|l| l.end) }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

@@ -487,6 +487,15 @@ impl App {
                 ),
                 "",
             );
+            let read = Tip(
+                t("تعليق صوتي", "Speech from text"),
+                t("اكتب نصًا وينطقه التطبيق بصوت تختاره", "Type a text, and a voice you choose reads it"),
+                "",
+            );
+            let text = t("انطق نصًا مكتوبًا", "Read a text aloud");
+            if button(ui, Some(icons::TEXT), text, false, width, read).clicked() {
+                (self.narration.open, self.narration.write) = (true, true);
+            }
             let text = t("سجّل من الميكروفون", "Record microphone");
             if button(ui, Some(icons::MIC), text, false, width, about).clicked() {
                 match super::recorder::Recorder::start(&self.store.dir().join("recordings"), self.time) {
