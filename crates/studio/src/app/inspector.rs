@@ -264,6 +264,7 @@ impl App {
         self.content(ui, l);
         if l.is_media() {
             self.media_part(ui, l);
+            self.tone(ui, l);
         }
         if matches!(l.content, Content::Video { .. }) && l.freeze.is_none() {
             self.shake(ui, l);
@@ -710,6 +711,53 @@ impl App {
                     self.start_work(l.id, edited::Kind::Steady(self.smooth), name, ui.ctx().clone());
                 }
             });
+        });
+    }
+
+    /// Equaliser, pitch and rooms, with ready settings.
+    fn tone(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("مؤثرات الصوت", "Sound effects"), false, |ui| {
+            let mut tone = l.tone;
+            let ready = catalog::tones();
+            let mut names: Vec<_> = ready.iter().map(|(name, tone)| (*tone, name.to_string())).collect();
+            if !ready.iter().any(|r| r.1 == tone) {
+                names.push((tone, t("تعديل خاص", "Your own").to_string()));
+            }
+            let mut changed = choose(ui, t("نمط جاهز", "Ready"), &mut tone, &names);
+            for (name, value, most) in [
+                (t("غليظ (باس)", "Bass"), &mut tone.bass, 20.0),
+                (t("وسط (الكلام)", "Middle"), &mut tone.middle, 20.0),
+                (t("حاد (تريبل)", "Treble"), &mut tone.treble, 20.0),
+            ] {
+                changed |= number(ui, name, value, -most..=most, 0.0, "dB");
+            }
+            changed |= number(ui, t("طبقة الصوت", "Pitch"), &mut tone.pitch, -12.0..=12.0, 0.0, "");
+            let part = |ui: &mut Ui, name: &str, value: &mut f32| {
+                let mut percent = *value * 100.0;
+                let moved = number(ui, name, &mut percent, 0.0..=100.0, 0.0, "%");
+                if moved {
+                    *value = percent / 100.0;
+                }
+                moved
+            };
+            changed |= part(ui, t("توحيد العلو", "Even out"), &mut tone.even);
+            changed |= part(ui, t("غرفة", "Room"), &mut tone.room);
+            changed |= part(ui, t("صدى", "Echo"), &mut tone.echo);
+            if tone.echo > 0.0 {
+                if tone.echo_every == 0.0 {
+                    tone.echo_every = 0.3;
+                }
+                changed |= number(ui, t("زمن الصدى", "Echo every"), &mut tone.echo_every, 0.05..=2.0, 0.3, "s");
+            }
+            let voices = [
+                (Voice::Plain, t("طبيعي", "Plain")),
+                (Voice::Phone, t("هاتف", "Phone")),
+                (Voice::Robot, t("روبوت", "Robot")),
+            ];
+            changed |= segmented(ui, &mut tone.voice, &voices);
+            if changed {
+                self.change(Command::SetTone { id: l.id, tone });
+            }
         });
     }
 

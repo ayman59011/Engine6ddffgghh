@@ -2,7 +2,7 @@
 use crate::{media, resolve, stretch};
 use std::path::Path;
 use std::process::Command;
-use studio_core::{Content, Ease, Layer, Project, Track};
+use studio_core::{Content, Ease, Layer, Project, Tone, Track, Voice};
 
 /// Adds an input for every layer heard after `from` seconds, numbered from `first`.
 /// Returns the filter graph that mixes them into `[mix]`, or None if there is no sound.
@@ -64,12 +64,76 @@ pub fn add_inputs(
         }
         ducks.push(l.duck);
         let delay = ((begin - from) * 1000.0).round() as u64;
-        filters.push(format!("[{}:a]{prepare},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]", first + n));
+        filters.push(format!(
+            "[{}:a]{prepare}{},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
+            first + n,
+            tone(&l.tone)
+        ));
     }
     if filters.is_empty() {
         return Ok(None);
     }
     Ok(Some(format!("{};{}", filters.join(";"), mix(&ducks))))
+}
+
+/// Filters, each after a comma, that change the tone of a sound. All of them are in every ffmpeg.
+fn tone(t: &Tone) -> String {
+    if *t == Tone::default() {
+        return String::new();
+    }
+    const RATE: f32 = 48000.0;
+    let mut f = vec![format!("aformat=sample_fmts=fltp:sample_rates={RATE}:channel_layouts=stereo")];
+    if t.pitch != 0.0 {
+        // Played faster or slower, which changes the pitch, and then brought back to its length.
+        let k = 2f32.powf(t.pitch / 12.0);
+        f.push(format!("asetrate={:.0},aresample={RATE},atempo={:.6}", RATE * k, 1.0 / k));
+    }
+    match t.voice {
+        Voice::Plain => {}
+        Voice::Phone => {
+            f.push("highpass=f=350,highpass=f=350,lowpass=f=3000,lowpass=f=3000,volume=1.6".into());
+        }
+        // Every window becomes one click in its middle, so all of them hum on the same low note.
+        Voice::Robot => {
+            f.push("afftfilt=real='hypot(re,im)*cos(PI*b)':imag='0':win_size=1024:overlap=0.5".into());
+        }
+    }
+    if t.bass != 0.0 {
+        f.push(format!("bass=g={}:f=120", t.bass));
+    }
+    if t.middle != 0.0 {
+        f.push(format!("equalizer=f=1200:t=q:w=0.7:g={}", t.middle));
+    }
+    if t.treble != 0.0 {
+        f.push(format!("treble=g={}:f=5000", t.treble));
+    }
+    if t.even > 0.0 {
+        let (ratio, makeup) = (1.0 + 5.0 * t.even, 1.0 + 3.0 * t.even);
+        f.push(format!("acompressor=threshold=0.06:ratio={ratio}:attack=8:release=200:makeup={makeup}"));
+    }
+    if t.room > 0.0 {
+        // Two sets of repeats multiply into many, too close together to be told apart.
+        let taps = |list: &[f32], low: f32| {
+            let list: Vec<(f32, f32)> =
+                list.iter().map(|ms| (ms * (0.5 + t.room), low * 0.5f32.powf(ms / 120.0))).collect();
+            let join = |part: &dyn Fn(&(f32, f32)) -> f32| {
+                list.iter().map(|v| format!("{:.4}", part(v))).collect::<Vec<_>>().join("|")
+            };
+            format!("aecho=1:1:{}:{}", join(&|v| v.0), join(&|v| v.1))
+        };
+        f.push(taps(&[11.0, 19.0, 31.0, 43.0, 59.0], 0.3 * t.room));
+        f.push(taps(&[67.0, 97.0, 139.0, 181.0, 241.0, 313.0], 0.45 * t.room));
+        f.push(format!("volume={:.3}", 1.0 - 0.3 * t.room));
+    }
+    if t.echo > 0.0 {
+        let every = if t.echo_every > 0.0 { t.echo_every.max(0.05) } else { 0.3 } * 1000.0;
+        let times: Vec<String> = (1..=5).map(|i| (every * i as f32).to_string()).collect();
+        let parts: Vec<String> = (1..=5).map(|i| format!("{:.5}", (0.65 * t.echo).powi(i))).collect();
+        f.push(format!("aecho=1:1:{}:{}", times.join("|"), parts.join("|")));
+    }
+    // What was made louder stays below the top.
+    f.push("alimiter=limit=0.97:level=0".into());
+    format!(",{}", f.join(","))
 }
 
 /// Joins `[a0]`, `[a1]`... into `[mix]`. Sounds with a duck above 0 go down while the rest are heard.

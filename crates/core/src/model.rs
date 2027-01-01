@@ -158,6 +158,8 @@ pub struct Layer {
     pub freeze: Option<f32>,
     /// How much steady background noise is taken out of the sound, 0 to 1.
     pub denoise: f32,
+    /// Changes to the voice and tone of the sound.
+    pub tone: Tone,
     /// How far this sound goes down while the others are heard, 0 to 1. For music under speech.
     pub duck: f32,
     pub crop: Crop,
@@ -212,6 +214,7 @@ impl Default for Layer {
             pace: Vec::new(),
             freeze: None,
             denoise: 0.0,
+            tone: Tone::default(),
             duck: 0.0,
             crop: Crop::default(),
             fade_in: 0.0,
@@ -237,6 +240,55 @@ pub enum Align {
     #[default]
     Center,
     Right,
+}
+
+/// What a sound is made to come through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Voice {
+    #[default]
+    Plain,
+    /// A telephone: only the middle of the sound.
+    Phone,
+    /// A robot without melody.
+    Robot,
+}
+
+/// The tone of a video's or audio's sound. All zero leaves it as recorded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Tone {
+    /// Low sounds such as drums, -20 to 20 decibels.
+    pub bass: f32,
+    /// Where speech is, -20 to 20 decibels.
+    pub middle: f32,
+    /// High sounds such as cymbals and the letter s, -20 to 20 decibels.
+    pub treble: f32,
+    /// Deeper (below 0) or higher (above 0), -12 to 12 semitones. The speed stays.
+    pub pitch: f32,
+    /// Makes loud and quiet parts more alike, 0 to 1. About 0.5 suits speech.
+    pub even: f32,
+    /// Repeats that fade, 0 to 1.
+    pub echo: f32,
+    /// Seconds between the repeats, 0.05 to 2; 0 means 0.3.
+    pub echo_every: f32,
+    /// The sound of a room, from a small one to a hall, 0 to 1.
+    pub room: f32,
+    pub voice: Voice,
+}
+
+impl Tone {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let within = |list: &[f32], most: f32| list.iter().all(|v| (-most..=most).contains(v));
+        if !within(&[self.bass, self.middle, self.treble], 20.0) || !within(&[self.pitch], 12.0) {
+            return Err("bass, middle and treble are -20 to 20, pitch -12 to 12".into());
+        }
+        let parts = [self.even, self.echo, self.room];
+        if !parts.iter().all(|v| (0.0..=1.0).contains(v)) || !(0.0..=2.0).contains(&self.echo_every) {
+            return Err("even, echo and room are 0 to 1, and echo_every 0 to 2 seconds".into());
+        }
+        Ok(())
+    }
 }
 
 /// How text shows up, letter by letter or word by word, after its layer starts.

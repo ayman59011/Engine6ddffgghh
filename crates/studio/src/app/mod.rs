@@ -243,6 +243,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetMotion { id, .. }
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }
+        | Command::SetTone { id, .. }
         | Command::SetMask { id, .. }
         | Command::SetOutline { id, .. }
         | Command::SetErased { id, .. }

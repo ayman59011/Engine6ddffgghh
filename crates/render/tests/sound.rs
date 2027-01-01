@@ -117,3 +117,76 @@ fn sound_stays_with_the_picture_when_the_speed_changes() {
     }
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn the_tone_of_a_sound_can_be_changed() {
+    let d = dir("tone");
+    let both = "sine=80:d=4[a];sine=9000:d=4[b];sine=1200:d=4[c];[a][b][c]amix=inputs=3:normalize=0";
+    let content = sound(&d, "three.wav", both);
+    let mut p = Project { duration: 4.0, ..Project::default() };
+    let id = apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..Default::default() } }).unwrap().unwrap();
+    let before = mix(&p, &d);
+    let mut with = |tone: Tone| {
+        apply(&mut p, Command::SetTone { id, tone }).unwrap();
+        mix(&p, &d)
+    };
+    let of = |s: &[f32], hz| tone(s, hz, 1.0, 3.0);
+    // RATE hears nothing above 8 kHz, so the treble is measured with the middle left alone.
+    let low = with(Tone { bass: -12.0, ..Tone::default() });
+    assert!(of(&low, 80.0) < 0.5 * of(&before, 80.0) && of(&low, 1200.0) > 0.9 * of(&before, 1200.0));
+    let middle = with(Tone { middle: 6.0, ..Tone::default() });
+    assert!(of(&middle, 1200.0) > 1.7 * of(&before, 1200.0));
+    let phone = with(Tone { voice: Voice::Phone, ..Tone::default() });
+    assert!(of(&phone, 80.0) < 0.1 * of(&before, 80.0) && of(&phone, 1200.0) > 0.7 * of(&before, 1200.0));
+    let high = with(Tone { pitch: 12.0, ..Tone::default() });
+    assert_eq!(high.len(), before.len());
+    assert!(of(&high, 2400.0) > 0.5 * of(&before, 1200.0) && of(&high, 1200.0) < 0.1 * of(&before, 1200.0));
+    let robot = with(Tone { voice: Voice::Robot, ..Tone::default() });
+    assert!(loud(&robot, 1.0, 3.0) > 0.01);
+    assert!(apply(&mut p, Command::SetTone { id, tone: Tone { pitch: 30.0, ..Tone::default() } }).is_err());
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn echo_and_rooms_go_on_after_the_sound() {
+    let d = dir("echo");
+    let content = sound(&d, "beep.wav", "sine=900:d=0.1,volume=4");
+    let mut p = Project { duration: 3.0, ..Project::default() };
+    let layer = LayerSpec { content, start: Some(0.5), end: Some(0.6), ..Default::default() };
+    let id = apply(&mut p, Command::AddLayer { layer }).unwrap().unwrap();
+    let mut with = |tone: Tone| {
+        apply(&mut p, Command::SetTone { id, tone }).unwrap();
+        mix(&p, &d)
+    };
+    let echo = with(Tone { echo: 0.8, echo_every: 0.5, ..Tone::default() });
+    let at = |t| loud(&echo, t, t + 0.1);
+    assert!(
+        at(1.0) > 0.3 * at(0.5) && at(1.5) < at(1.0) && at(1.5) > 0.1 * at(0.5),
+        "{} {} {}",
+        at(0.5),
+        at(1.0),
+        at(1.5)
+    );
+    assert!(at(0.75) < 0.01);
+    let room = with(Tone { room: 0.8, ..Tone::default() });
+    let at = |t| loud(&room, t, t + 0.1);
+    println!("room {} {} {} {}", at(0.5), at(0.65), at(0.85), at(1.3));
+    assert!(at(0.65) > 0.08 * at(0.5) && at(0.85) < at(0.65) && at(1.9) < 0.01 * at(0.5));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn quiet_and_loud_speech_become_more_alike() {
+    let d = dir("even");
+    let content = sound(&d, "talk.wav", "sine=500:d=4,volume='if(lt(t,2),6,0.8)':eval=frame");
+    let mut p = Project { duration: 4.0, ..Project::default() };
+    let id = apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..Default::default() } }).unwrap().unwrap();
+    let ratio = |s: &[f32]| loud(s, 0.5, 1.8) / loud(s, 2.5, 3.8);
+    let before = mix(&p, &d);
+    apply(&mut p, Command::SetTone { id, tone: Tone { even: 0.7, ..Tone::default() } }).unwrap();
+    let after = mix(&p, &d);
+    assert!(ratio(&after) < 0.6 * ratio(&before), "{} {}", ratio(&before), ratio(&after));
+    assert!(loud(&after, 2.5, 3.8) > loud(&before, 2.5, 3.8));
+    assert!(after.iter().all(|v| v.abs() < 0.999));
+    std::fs::remove_dir_all(d).unwrap();
+}

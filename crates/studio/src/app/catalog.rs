@@ -431,6 +431,24 @@ pub fn designs() -> [(u32, u32, &'static str, &'static str); 6] {
     ]
 }
 
+/// Ready settings for the tone of a sound.
+pub fn tones() -> Vec<(&'static str, Tone)> {
+    let none = Tone::default();
+    vec![
+        (t("بلا تغيير", "As recorded"), none),
+        (t("كلام واضح", "Clear speech"), Tone { bass: -4.0, middle: 2.0, treble: 3.0, even: 0.5, ..none }),
+        (t("إذاعة", "Radio host"), Tone { bass: 5.0, middle: -1.0, treble: 2.5, even: 0.8, ..none }),
+        (t("جهير أقوى", "More bass"), Tone { bass: 8.0, ..none }),
+        (t("صوت عميق", "Deep voice"), Tone { pitch: -4.0, bass: 2.0, ..none }),
+        (t("صوت رفيع", "High voice"), Tone { pitch: 6.0, ..none }),
+        (t("هاتف", "Telephone"), Tone { voice: Voice::Phone, even: 0.4, ..none }),
+        (t("روبوت", "Robot"), Tone { voice: Voice::Robot, even: 0.4, ..none }),
+        (t("غرفة صغيرة", "Small room"), Tone { room: 0.25, ..none }),
+        (t("قاعة كبيرة", "Large hall"), Tone { room: 0.85, treble: -2.0, ..none }),
+        (t("صدى الجبال", "Mountain echo"), Tone { echo: 0.75, echo_every: 0.55, treble: -3.0, ..none }),
+    ]
+}
+
 /// A ready look for text.
 #[derive(Clone)]
 pub struct TextLook {

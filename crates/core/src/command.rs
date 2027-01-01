@@ -188,6 +188,11 @@ pub enum Command {
         /// Lowers this sound while the others are heard, 0 to 1. Set it on the music, not on the speech.
         duck: Option<f32>,
     },
+    /// Equaliser, pitch, echo, room and voice of a video's or audio's sound. Replaces what was set before.
+    SetTone {
+        id: u64,
+        tone: Tone,
+    },
     MoveKeyframe {
         id: u64,
         prop: Prop,
@@ -859,6 +864,14 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             p.layers[i].denoise = denoise.unwrap_or(p.layers[i].denoise);
             p.layers[i].duck = duck.unwrap_or(p.layers[i].duck);
+        }
+        Command::SetTone { id, tone } => {
+            let i = index_of(p, id)?;
+            if !p.layers[i].is_media() {
+                return Err("only video and audio have sound".into());
+            }
+            tone.check()?;
+            p.layers[i].tone = tone;
         }
         Command::MoveKeyframe { id, prop, from, to } => {
             finite(to, "to")?;
