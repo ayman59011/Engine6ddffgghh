@@ -5,6 +5,7 @@ pub mod cutout;
 mod effects;
 mod export;
 pub mod fonts;
+pub mod lut;
 pub mod media;
 mod shapes;
 pub mod steady;
@@ -32,6 +33,7 @@ pub struct Renderer {
     media: media::Media,
     /// Each layer's finished picture, drawn again only when something in it changes.
     looks: HashMap<u64, Look>,
+    luts: HashMap<String, Rc<lut::Lut>>,
     /// Natural size of each layer in the last frame, before its scale.
     pub sizes: Vec<(u64, (f32, f32))>,
 }
@@ -89,6 +91,7 @@ impl Renderer {
             text: text::Text::new(),
             media: media::Media::default(),
             looks: HashMap::new(),
+            luts: HashMap::new(),
             sizes: Vec::new(),
         }
     }
@@ -218,12 +221,28 @@ impl Renderer {
         if let Some(mask) = layer.mask {
             style::mask(&mut picture, &Mask { feather: mask.feather * key.density, ..mask });
         }
-        picture = effects::apply(picture, &layer.effects, key.density, seed);
+        let mut luts = Vec::new();
+        for e in &layer.effects {
+            if let Effect::Lut { path, .. } = e {
+                luts.push(self.lut(path)?);
+            }
+        }
+        picture = effects::apply(picture, &layer.effects, &luts, key.density, seed);
         picture = style::decorate(picture, &layer.style.scaled(key.density));
         let picture = Rc::new(picture);
         let density = key.density;
         self.looks.insert(layer.id, Look { key, natural, picture: picture.clone() });
         Ok(Some((picture, natural, density)))
+    }
+
+    /// A colour table, read once.
+    fn lut(&mut self, path: &str) -> Result<Rc<lut::Lut>, String> {
+        if let Some(l) = self.luts.get(path) {
+            return Ok(l.clone());
+        }
+        let lut = Rc::new(lut::Lut::open(&resolve(&self.base, path))?);
+        self.luts.insert(path.to_string(), lut.clone());
+        Ok(lut)
     }
 
     /// The layer's own picture, or None if it draws nothing.

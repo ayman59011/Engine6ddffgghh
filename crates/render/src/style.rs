@@ -40,6 +40,30 @@ pub fn mask(pix: &mut Pixmap, m: &Mask) {
     });
 }
 
+/// A number from 0 to 1 that looks random and is always the same for `a` and `b`.
+fn scatter(a: u32, b: u32) -> f32 {
+    let mut x = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_add(1).wrapping_mul(0x85EB_CA77);
+    x = (x ^ (x >> 15)).wrapping_mul(0xC2B2_AE3D);
+    x = (x ^ (x >> 13)).wrapping_mul(0x27D4_EB2F);
+    (x ^ (x >> 16)) as f32 / u32::MAX as f32
+}
+
+/// Moves each line sideways by `by(y)` pixels and leaves nothing behind it.
+fn tear(pix: &mut Pixmap, by: impl Fn(f32) -> f32) {
+    let w = pix.width() as usize;
+    for (y, line) in pix.data_mut().chunks_exact_mut(w * 4).enumerate() {
+        let far = (by(y as f32).round() as isize).clamp(-(w as isize), w as isize);
+        let (gap, size) = (far.unsigned_abs() * 4, w * 4);
+        if far > 0 {
+            line.copy_within(..size - gap, gap);
+            line[..gap].fill(0);
+        } else if far < 0 {
+            line.copy_within(gap.., 0);
+            line[size - gap..].fill(0);
+        }
+    }
+}
+
 /// Where a transition puts a layer at one moment.
 pub struct Motion {
     pub dx: f32,
@@ -81,9 +105,49 @@ impl Motion {
             TransitionKind::Blur => {
                 m.opacity = p;
                 let radius = (1.0 - p) * pw.min(ph) * 0.15;
-                *pix = Rc::new(effects::apply((**pix).clone(), &[Effect::Blur { radius }], 1.0, 0));
+                *pix = Rc::new(effects::apply((**pix).clone(), &[Effect::Blur { radius }], &[], 1.0, 0));
             }
             TransitionKind::Wipe => shade(Rc::make_mut(pix), |x, _| (p * pw - x + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::WipeLeft => shade(Rc::make_mut(pix), |x, _| (p * pw - (pw - x) + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::WipeUp => shade(Rc::make_mut(pix), |_, y| (p * ph - (ph - y) + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::WipeDown => shade(Rc::make_mut(pix), |_, y| (p * ph - y + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::Open => {
+                shade(Rc::make_mut(pix), |x, _| (p * pw / 2.0 - (x - pw / 2.0).abs() + 0.5).clamp(0.0, 1.0));
+            }
+            TransitionKind::Strips => {
+                let strip = (pw / 8.0).max(1.0);
+                shade(Rc::make_mut(pix), |x, _| (p * strip - x % strip + 0.5).clamp(0.0, 1.0) * (p * 20.0).min(1.0));
+            }
+            TransitionKind::Squares => {
+                let side = (pw.max(ph) / 14.0).max(1.0);
+                // Each square has its own moment, and fades in over a fifth of the time.
+                shade(Rc::make_mut(pix), |x, y| {
+                    let moment = scatter((x / side) as u32, (y / side) as u32) * 0.8;
+                    ((p - moment) / 0.2).clamp(0.0, 1.0)
+                });
+            }
+            TransitionKind::Flash => {
+                m.opacity = (p * 5.0).min(1.0);
+                let white = Effect::Tint { color: "#ffffff".into(), amount: 1.0 - p };
+                *pix = Rc::new(effects::apply((**pix).clone(), &[white], &[], 1.0, 0));
+            }
+            TransitionKind::Glitch => {
+                m.opacity = (p * 4.0).min(1.0);
+                // The picture jumps 15 times a second.
+                let (now, left) = ((since * 15.0) as u32, 1.0 - p);
+                let red = Effect::RgbSplit { amount: (scatter(now, 1) - 0.5) * pw * 0.12 * left };
+                let mut torn = effects::apply((**pix).clone(), &[red], &[], 1.0, 0);
+                tear(&mut torn, |y| {
+                    let band = (y / ph * 16.0) as u32;
+                    let moves = scatter(band, now + 7) < 0.45;
+                    if moves {
+                        (scatter(band + 40, now) - 0.5) * pw * 0.4 * left
+                    } else {
+                        0.0
+                    }
+                });
+                *pix = Rc::new(torn);
+            }
             TransitionKind::Circle => {
                 let radius = p * pw.hypot(ph) / 2.0;
                 shade(Rc::make_mut(pix), |x, y| (radius - (x - pw / 2.0).hypot(y - ph / 2.0) + 0.5).clamp(0.0, 1.0));
@@ -157,7 +221,7 @@ pub fn decorate(source: Pixmap, s: &Style) -> Pixmap {
     let mut silhouette = body.clone();
     tint(&mut silhouette, shadow);
     // Blurring grows the picture; its centre does not move.
-    let silhouette = effects::apply(silhouette, &[Effect::Blur { radius: s.shadow_blur }], 1.0, 0);
+    let silhouette = effects::apply(silhouette, &[Effect::Blur { radius: s.shadow_blur }], &[], 1.0, 0);
     let Some(mut out) = Pixmap::new(w, h) else { return body };
     let grown = (silhouette.width() - w) as f32 / 2.0;
     let at = Transform::from_translate(s.shadow_x - grown, s.shadow_y - grown);

@@ -853,6 +853,9 @@ impl App {
                 self.start = false;
                 return;
             }
+            if kind == studio_render::lut::KIND {
+                return self.add_lut(one);
+            }
             if kind == "srt" || kind == "vtt" {
                 self.subtitles(one);
                 return;
@@ -884,6 +887,25 @@ impl App {
             }
             self.change(c);
         }
+    }
+
+    /// Puts a colour file on the selected layers, if it can be read.
+    fn add_lut(&mut self, file: &Path) {
+        if let Err(e) = studio_render::lut::Lut::open(file) {
+            return self.fail(e);
+        }
+        let path = self.keep(file);
+        let commands = self.free().into_iter().filter_map(|id| {
+            let mut effects = self.project.layer(id)?.effects.clone();
+            effects.push(Effect::Lut { path: path.clone(), amount: 1.0 });
+            Some(Command::SetEffects { id, effects })
+        });
+        let commands: Vec<Command> = commands.collect();
+        if commands.is_empty() {
+            return self.note(t("حدد مقطعًا في الخط الزمني أولًا", "Select a clip on the timeline first"));
+        }
+        self.change_all(commands);
+        self.inspector.tab = inspector::Tab::Effects;
     }
 
     fn subtitles(&mut self, path: &Path) {

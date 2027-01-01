@@ -159,6 +159,14 @@ impl App {
             if let Image { path } | Video { path, .. } | Audio { path, .. } = &mut l.content {
                 whole(path);
             }
+            if let Some(c) = &mut l.cutout {
+                whole(&mut c.path);
+            }
+            for e in &mut l.effects {
+                if let studio_core::Effect::Lut { path, .. } = e {
+                    whole(path);
+                }
+            }
         }
         let data = serde_json::to_vec_pretty(&copy).unwrap_or_default();
         match std::fs::write(&path, data) {

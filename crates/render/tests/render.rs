@@ -156,6 +156,7 @@ fn masks_outlines_shadows_and_transitions_draw() {
         // Absent at the very start, whole in the middle, and on its way out near the end.
         assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 30), [0, 0, 0], "{kind:?}");
         assert_eq!(rgb(&r.frame(&p, 0.5, 1.0).unwrap(), 50, 30), [255, 0, 0], "{kind:?}");
+        assert_ne!(r.frame(&p, 0.1, 1.0).unwrap().data(), r.frame(&p, 0.5, 1.0).unwrap().data(), "{kind:?}");
         assert_ne!(r.frame(&p, 0.9, 1.0).unwrap().data(), r.frame(&p, 0.5, 1.0).unwrap().data(), "{kind:?}");
     }
 }
@@ -289,4 +290,25 @@ fn silences_are_found() {
     let found = studio_render::audio::sounding(&peaks, 0.05, 0.3);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!((found[0][0] - 0.92).abs() < 0.01 && (found[1][1] - 3.66).abs() < 0.01, "{found:?}");
+}
+
+#[test]
+fn a_colour_file_changes_a_layer_and_a_damaged_one_is_reported() {
+    let d = dir("lut");
+    // Red and blue trade places.
+    let corners = (0..8).map(|i| format!("{} {} {}\n", i >> 2 & 1, i >> 1 & 1, i & 1)).collect::<String>();
+    std::fs::write(d.join("swap.cube"), format!("LUT_3D_SIZE 2\n{corners}")).unwrap();
+    std::fs::write(d.join("bad.cube"), "LUT_3D_SIZE 2\n0 0 0\n").unwrap();
+    let mut p = small();
+    let id = add(&mut p, Content::Rect { width: 20.0, height: 20.0, color: "#ff8000".into(), radius: 0.0 });
+    let mut r = Renderer::new(&d);
+    let lut = |path: &str, amount| Command::SetEffects { id, effects: vec![Effect::Lut { path: path.into(), amount }] };
+    apply(&mut p, lut("swap.cube", 1.0)).unwrap();
+    assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 30), [0, 128, 255]);
+    apply(&mut p, lut("swap.cube", 0.0)).unwrap();
+    assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 30), [255, 128, 0]);
+    apply(&mut p, lut("bad.cube", 1.0)).unwrap();
+    assert!(r.frame(&p, 0.0, 1.0).unwrap_err().contains("damaged"));
+    drop(r);
+    let _ = std::fs::remove_dir_all(d);
 }

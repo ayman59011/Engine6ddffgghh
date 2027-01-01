@@ -745,6 +745,23 @@ impl App {
                 self.change_all(commands);
             }
         }
+        let about = Tip(
+            t("ألوان من ملف", "Colours from a file"),
+            t(
+                "يفتح ملف ألوان ‎.cube‎ من جهازك ويطبّقه على المقطع المحدد",
+                "Opens a .cube colour file (LUT) and puts it on the selected clip",
+            ),
+            "",
+        );
+        let width = ui.available_width();
+        if button(ui, Some(icons::OPEN), t("افتح ملف ألوان LUT", "Open a LUT file"), false, width, about).clicked()
+            && self.need_selection(&chosen)
+        {
+            let dialog = rfd::FileDialog::new().add_filter("LUT", &[studio_render::lut::KIND]);
+            if let Some(file) = dialog.pick_file() {
+                self.add_lut(&file);
+            }
+        }
         section(ui, t("مؤثرات", "Effects"), true, |ui| {
             hint(ui, t("تُضاف فوق بعضها، وتُضبط من لوحة الخصائص", "These add up. Adjust them in the inspector"));
             let list = catalog::effects();

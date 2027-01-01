@@ -322,10 +322,26 @@ pub enum TransitionKind {
     Spin,
     /// Comes into focus.
     Blur,
+    /// Revealed from the right edge.
+    WipeLeft,
+    /// Revealed from the bottom edge.
+    WipeUp,
+    /// Revealed from the top edge.
+    WipeDown,
+    /// Revealed in upright strips, like a blind.
+    Strips,
+    /// Revealed in scattered squares.
+    Squares,
+    /// Revealed from the middle to both sides.
+    Open,
+    /// Appears out of a white flash.
+    Flash,
+    /// Torn and split in colour, like a bad signal.
+    Glitch,
 }
 
 impl TransitionKind {
-    pub const ALL: [TransitionKind; 11] = [
+    pub const ALL: [TransitionKind; 19] = [
         Self::Fade,
         Self::SlideLeft,
         Self::SlideRight,
@@ -337,6 +353,14 @@ impl TransitionKind {
         Self::Bounce,
         Self::Spin,
         Self::Blur,
+        Self::WipeLeft,
+        Self::WipeUp,
+        Self::WipeDown,
+        Self::Strips,
+        Self::Squares,
+        Self::Open,
+        Self::Flash,
+        Self::Glitch,
     ];
 }
 
@@ -622,6 +646,11 @@ pub enum Effect {
         shadows: f32,
         midtones: f32,
         highlights: f32,
+    },
+    /// Colours from a 3D `.cube` file, amount 0 to 1.
+    Lut {
+        path: String,
+        amount: f32,
     },
 }
 

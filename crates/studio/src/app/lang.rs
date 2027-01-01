@@ -127,6 +127,8 @@ pub fn explain(message: &str) -> String {
     }
     let known = [
         ("the cut must be inside", "ضع خط الوقت داخل المقطع لتقصّه"),
+        ("LUT file is damaged", "ملف الألوان هذا تالف أو ناقص، فلم يتغير شيء"),
+        ("LUT is not supported", "هذا النوع من ملفات الألوان غير مدعوم. اختر ملف ‎.cube‎ ثلاثي الأبعاد"),
         ("file not found", "لم أجد الملف، ربما نُقل أو حُذف"),
         ("ffmpeg installed", "هذه الخطوة تحتاج أدوات الفيديو (ffmpeg). ثبّتها من قسم الوسائط"),
         ("no sound: no output device", "لا توجد سماعات متصلة، سيعمل العرض بلا صوت"),

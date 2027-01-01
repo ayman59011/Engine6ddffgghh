@@ -25,6 +25,9 @@ pub fn effects() -> Vec<(Effect, &'static str)> {
 }
 
 pub fn effect_name(e: &Effect) -> &'static str {
+    if matches!(e, Effect::Lut { .. }) {
+        return t("ألوان من ملف LUT", "LUT colours");
+    }
     let same = |o: &Effect| std::mem::discriminant(o) == std::mem::discriminant(e);
     effects().into_iter().find(|(o, _)| same(o)).map_or("", |(_, name)| name)
 }
@@ -44,6 +47,7 @@ pub fn knobs(e: &mut Effect) -> Vec<Knob<'_>> {
         | Effect::Sharpen { amount: a }
         | Effect::Grain { amount: a }
         | Effect::Tint { amount: a, .. } => vec![(amount, a, 0.0, 1.0, 0.5)],
+        Effect::Lut { amount: a, .. } => vec![(amount, a, 0.0, 1.0, 1.0)],
         Effect::Invert => vec![],
         Effect::Blur { radius } => vec![(t("القوة", "Radius"), radius, 0.0, 200.0, 12.0)],
         Effect::ChromaKey { tolerance, .. } => vec![(t("التسامح", "Tolerance"), tolerance, 0.0, 1.0, 0.35)],
@@ -82,6 +86,98 @@ pub fn looks() -> Vec<(Vec<Effect>, &'static str)> {
             vec![Levels { shadows: 0.5, midtones: 0.0, highlights: -0.3 }, Saturation { amount: -0.25 }],
             t("باهت ناعم", "Faded"),
         ),
+        (
+            vec![
+                Temperature { amount: 0.35 },
+                Tint { color: "#ffb45a".into(), amount: 0.12 },
+                Glow { radius: 50.0, amount: 0.35 },
+            ],
+            t("الساعة الذهبية", "Golden hour"),
+        ),
+        (
+            vec![
+                Levels { shadows: -0.15, midtones: -0.35, highlights: -0.2 },
+                Tint { color: "#1d4f9e".into(), amount: 0.35 },
+            ],
+            t("ليل مقمر", "Moonlight"),
+        ),
+        (
+            vec![
+                Tint { color: "#0f8f8c".into(), amount: 0.16 },
+                Contrast { amount: 0.3 },
+                Temperature { amount: 0.25 },
+                Saturation { amount: 0.25 },
+            ],
+            t("فيروزي وبرتقالي", "Teal and orange"),
+        ),
+        (
+            vec![
+                Contrast { amount: -0.25 },
+                Brightness { amount: 0.12 },
+                Tint { color: "#ffd6e7".into(), amount: 0.18 },
+            ],
+            t("باستيل", "Pastel"),
+        ),
+        (
+            vec![
+                Saturation { amount: -1.0 },
+                Contrast { amount: 0.75 },
+                Vignette { amount: 0.9 },
+                Grain { amount: 0.45 },
+            ],
+            t("فيلم أسود", "Film noir"),
+        ),
+        (
+            vec![
+                Tint { color: "#ff6f91".into(), amount: 0.2 },
+                Brightness { amount: 0.06 },
+                Glow { radius: 30.0, amount: 0.3 },
+            ],
+            t("وردي", "Rose"),
+        ),
+        (
+            vec![
+                Saturation { amount: 0.9 },
+                Contrast { amount: 0.35 },
+                Hue { degrees: -18.0 },
+                Glow { radius: 35.0, amount: 0.8 },
+            ],
+            t("نيون", "Neon"),
+        ),
+        (
+            vec![Temperature { amount: 0.6 }, Saturation { amount: -0.35 }, Contrast { amount: 0.2 }],
+            t("صحراء", "Desert"),
+        ),
+        (
+            vec![
+                Tint { color: "#2f6b3a".into(), amount: 0.22 },
+                Saturation { amount: 0.15 },
+                Levels { shadows: -0.1, midtones: 0.1, highlights: 0.0 },
+            ],
+            t("غابة", "Forest"),
+        ),
+        (
+            vec![
+                Levels { shadows: 0.35, midtones: 0.1, highlights: -0.15 },
+                Temperature { amount: 0.2 },
+                Saturation { amount: -0.15 },
+                Vignette { amount: 0.35 },
+            ],
+            t("صورة فورية", "Instant photo"),
+        ),
+        (
+            vec![Levels { shadows: 0.3, midtones: 0.45, highlights: 0.1 }, Saturation { amount: 0.15 }],
+            t("مشرق ونقي", "Bright and clean"),
+        ),
+        (
+            vec![
+                Saturation { amount: -0.45 },
+                Contrast { amount: 0.45 },
+                Temperature { amount: -0.15 },
+                Sharpen { amount: 0.5 },
+            ],
+            t("درامي", "Dramatic"),
+        ),
     ]
 }
 
@@ -93,11 +189,19 @@ pub fn transition(k: TransitionKind) -> &'static str {
         TransitionKind::SlideUp => t("انزلاق للأعلى", "Slide up"),
         TransitionKind::SlideDown => t("انزلاق للأسفل", "Slide down"),
         TransitionKind::Zoom => t("تكبير", "Zoom"),
-        TransitionKind::Wipe => t("مسح", "Wipe"),
+        TransitionKind::Wipe => t("مسح من اليسار", "Wipe from left"),
         TransitionKind::Circle => t("دائرة", "Circle"),
         TransitionKind::Bounce => t("ارتداد", "Bounce"),
         TransitionKind::Spin => t("دوران", "Spin"),
         TransitionKind::Blur => t("ضبابية", "Blur"),
+        TransitionKind::WipeLeft => t("مسح من اليمين", "Wipe from right"),
+        TransitionKind::WipeUp => t("مسح من الأسفل", "Wipe from bottom"),
+        TransitionKind::WipeDown => t("مسح من الأعلى", "Wipe from top"),
+        TransitionKind::Strips => t("شرائح", "Strips"),
+        TransitionKind::Squares => t("مربعات", "Squares"),
+        TransitionKind::Open => t("فتح من الوسط", "Open"),
+        TransitionKind::Flash => t("وميض", "Flash"),
+        TransitionKind::Glitch => t("اهتزاز رقمي", "Glitch"),
     }
 }
 

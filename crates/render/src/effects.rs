@@ -1,11 +1,15 @@
+use crate::lut::Lut;
 use rayon::prelude::*;
+use std::rc::Rc;
 use studio_core::{parse_color, Effect};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 const MAX_BLUR: f32 = 200.0;
 
 /// `density` turns sizes in layer pixels into picture pixels. `seed` moves the film grain.
-pub fn apply(mut pix: Pixmap, effects: &[Effect], density: f32, seed: u64) -> Pixmap {
+/// `luts` are the colour tables of the `Lut` effects, in their order.
+pub fn apply(mut pix: Pixmap, effects: &[Effect], luts: &[Rc<Lut>], density: f32, seed: u64) -> Pixmap {
+    let mut luts = luts.iter();
     for e in effects {
         match e {
             Effect::Blur { radius } => pix = blur(pix, radius.clamp(0.0, MAX_BLUR) * density),
@@ -16,6 +20,11 @@ pub fn apply(mut pix: Pixmap, effects: &[Effect], density: f32, seed: u64) -> Pi
             }
             Effect::RgbSplit { amount } => split(&mut pix, (amount.clamp(-200.0, 200.0) * density).round() as isize),
             Effect::Grain { amount } => grain(&mut pix, amount.clamp(0.0, 1.0), seed),
+            Effect::Lut { amount, .. } => {
+                if let Some(lut) = luts.next() {
+                    lut.apply(&mut pix, *amount);
+                }
+            }
             _ => colour(&mut pix, e),
         }
     }

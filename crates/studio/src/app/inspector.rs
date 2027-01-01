@@ -839,6 +839,9 @@ impl App {
                 if let Effect::Tint { color: c, .. } | Effect::ChromaKey { color: c, .. } = e {
                     changed |= color(ui, t("اللون", "Colour"), c);
                 }
+                if let Effect::Lut { path, .. } = e {
+                    hint(ui, &std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy());
+                }
                 ui.push_id(i, |ui| {
                     for (name, value, lo, hi, usual) in catalog::knobs(e) {
                         changed |= number(ui, name, value, lo..=hi, usual, "");
