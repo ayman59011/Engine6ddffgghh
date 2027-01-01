@@ -1,10 +1,12 @@
 //! The window. It changes the project only through commands, like the MCP server does.
 mod panels;
+mod player;
 mod timeline;
 mod worker;
 
 use crate::current;
 use eframe::egui;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
@@ -47,14 +49,30 @@ pub struct App {
     export: Option<Arc<Mutex<Export>>>,
     show_connect: bool,
     checked: Instant,
+    /// Sound of the playback in progress.
+    sound: Option<Sound>,
+    waves: HashMap<PathBuf, Wave>,
+    /// Start, end and pointer position when a timeline drag began.
+    drag_from: Option<(f32, f32, f32)>,
 }
+
+struct Sound {
+    /// What was mixed, to mix again after an edit.
+    of: Project,
+    player: Option<player::Player>,
+}
+
+/// Loudness of a file, filled in by a background thread.
+type Wave = Arc<Mutex<Option<Vec<f32>>>>;
 
 /// Commands with the same key replace each other while dragging.
 fn key(c: &Command) -> String {
     let kind = std::mem::discriminant(c);
     match c {
         Command::Set { id, prop, .. } | Command::Keyframe { id, prop, .. } => format!("{kind:?}{id}{prop:?}"),
-        Command::UpdateLayer { id, .. } | Command::SetEffects { id, .. } => format!("{kind:?}{id}"),
+        Command::UpdateLayer { id, .. } | Command::SetEffects { id, .. } | Command::SetClip { id, .. } => {
+            format!("{kind:?}{id}")
+        }
         _ => format!("{kind:?}"),
     }
 }
@@ -85,6 +103,9 @@ impl App {
             export: None,
             show_connect: false,
             checked: Instant::now(),
+            sound: None,
+            waves: HashMap::new(),
+            drag_from: None,
             store,
         })
     }
@@ -97,6 +118,7 @@ impl App {
                 self.draft.clear();
                 self.selected = None;
                 self.time = 0.0;
+                self.sound = None;
                 self.reload();
             }
             Err(e) => self.message = e,
@@ -126,6 +148,7 @@ impl App {
                         | Command::Keyframe { .. }
                         | Command::UpdateLayer { .. }
                         | Command::SetEffects { .. }
+                        | Command::SetClip { .. }
                         | Command::SetCanvas { .. }
                 );
                 match self.draft.iter_mut().find(|(old, _)| repeatable && *old == k) {
@@ -156,6 +179,53 @@ impl App {
             self.message = e;
         }
         self.reload();
+    }
+
+    /// Advances the playhead, following the sound when there is some.
+    fn play(&mut self, seconds: f32) {
+        if !self.playing {
+            self.sound = None;
+            return;
+        }
+        if self.sound.as_ref().is_none_or(|s| s.of != self.project) {
+            self.sound = None;
+            let player = player::Player::start(&self.project, self.store.dir(), self.time).unwrap_or_else(|e| {
+                self.message = e;
+                None
+            });
+            self.sound = Some(Sound { of: self.project.clone(), player });
+        }
+        match self.sound.as_ref().and_then(|s| s.player.as_ref()) {
+            Some(player) => self.time = player.time(),
+            None => self.time += seconds,
+        }
+        if self.time >= self.project.duration {
+            self.time = 0.0;
+            self.sound = None;
+        }
+    }
+
+    fn wave(&mut self, path: &str, ctx: &egui::Context) -> Wave {
+        let file = self.store.dir().join(path);
+        self.waves
+            .entry(file.clone())
+            .or_insert_with(|| {
+                let wave = Wave::default();
+                let (out, ctx) = (wave.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let peaks = studio_render::audio::waveform(&file).unwrap_or_default();
+                    *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(peaks);
+                    ctx.request_repaint();
+                });
+                wave
+            })
+            .clone()
+    }
+
+    fn split(&mut self) {
+        if let Some(id) = self.selected {
+            self.change(Command::Split { id, t: self.time });
+        }
     }
 
     fn export_to(&mut self, out: PathBuf, ctx: egui::Context) {
@@ -197,11 +267,8 @@ impl eframe::App for App {
         ctx.request_repaint_after(std::time::Duration::from_millis(300));
 
         let now = Instant::now();
+        self.play((now - self.last_tick).as_secs_f32().min(0.25));
         if self.playing {
-            self.time += (now - self.last_tick).as_secs_f32().min(0.25);
-            if self.time >= self.project.duration {
-                self.time = 0.0;
-            }
             ctx.request_repaint();
         }
         self.last_tick = now;

@@ -16,6 +16,7 @@ schemars = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 tiny-skia = "0.12"
+cpal = "0.18"
 
 [dev-dependencies]
 rmcp = { version = "3.17", default-features = false, features = ["client", "server", "transport-io", "transport-child-process"] }

@@ -81,3 +81,47 @@ fn gif_png_and_cancel() {
     assert!(export(&p, &d, &d.join("b.mp4"), 0.0, &mut |_| false).is_err());
     assert!(!d.join("b.mp4").exists() && !d.join("b.part.mp4").exists());
 }
+
+#[test]
+fn crop_and_fade_change_the_picture() {
+    let mut p = small();
+    let id = add(&mut p, Content::Rect { width: 40.0, height: 40.0, color: "#ff0000".into(), radius: 0.0 });
+    let crop = Crop { left: 0.25, right: 0.25, ..Crop::default() };
+    apply(&mut p, Command::SetClip { id, speed: None, crop: Some(crop), fade_in: Some(0.5), fade_out: None }).unwrap();
+    let mut r = Renderer::new(".");
+    let f = r.frame(&p, 0.9, 1.0).unwrap();
+    assert_eq!((rgb(&f, 50, 30), rgb(&f, 35, 30)), ([255, 0, 0], [0, 0, 0]));
+    let half = rgb(&r.frame(&p, 0.25, 1.0).unwrap(), 50, 30)[0];
+    assert!((100..160).contains(&half), "{half}");
+}
+
+#[test]
+fn mix_follows_speed_fade_and_start_point() {
+    let d = dir("mix");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=2"])
+        .arg(d.join("a.wav"))
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let mut p = Project { duration: 4.0, ..small() };
+    let id = add(&mut p, Content::Audio { path: "a.wav".into(), offset: 0.0, volume: 1.0 });
+    let two =
+        Command::UpdateLayer { id, name: None, content: None, start: None, end: Some(2.0), visible: None, blend: None };
+    apply(&mut p, two).unwrap();
+    // Half speed doubles the two seconds to four.
+    let clip = Command::SetClip { id, speed: Some(0.5), crop: None, fade_in: None, fade_out: Some(1.0) };
+    apply(&mut p, clip).unwrap();
+    // Played from 1 s: 3 s of stereo 16-bit sound at 8 kHz.
+    let out = studio_render::audio::playback(&p, &d, 1.0, 8000).unwrap().unwrap().output().unwrap();
+    let samples: Vec<i32> = out.stdout.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as i32).collect();
+    assert!((samples.len() as i32 - 48000).abs() < 2000, "{}", samples.len());
+    let loud = |second: f32| {
+        let i = (second * 16000.0) as usize;
+        samples[i..i + 1600].iter().map(|s| s.abs()).max().unwrap()
+    };
+    assert!(loud(0.5) > 1000 && loud(2.85) < loud(0.5) / 2, "{} {}", loud(0.5), loud(2.85));
+    let peaks = studio_render::audio::waveform(&d.join("a.wav")).unwrap();
+    assert!((99..=101).contains(&peaks.len()) && peaks[50] > 0.05, "{}", peaks.len());
+    export(&p, &d, &d.join("o.mp4"), 0.0, &mut |_| true).unwrap();
+}

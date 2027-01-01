@@ -63,6 +63,19 @@ pub enum Command {
         id: u64,
         effects: Vec<Effect>,
     },
+    /// Cuts a layer in two at `t` seconds. The new id is the part after the cut.
+    Split {
+        id: u64,
+        t: f32,
+    },
+    /// Speed (0.25 to 4, video and audio only; the length changes with it), crop and fades.
+    SetClip {
+        id: u64,
+        speed: Option<f32>,
+        crop: Option<Crop>,
+        fade_in: Option<f32>,
+        fade_out: Option<f32>,
+    },
     RemoveLayer {
         id: u64,
     },
@@ -185,6 +198,10 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         opacity: Track::fixed(1.0),
         blend: Blend::Normal,
         effects: Vec::new(),
+        speed: 1.0,
+        crop: Crop::default(),
+        fade_in: 0.0,
+        fade_out: 0.0,
     });
     Ok(id)
 }
@@ -219,12 +236,31 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         Command::UpdateLayer { id, name, content, start, end, visible, blend } => {
             let i = index_of(p, id)?;
             let l = &p.layers[i];
-            let (s, e) = (start.unwrap_or(l.start), end.unwrap_or(l.end));
+            let (mut s, e) = (start.unwrap_or(l.start), end.unwrap_or(l.end));
+            // Without new content this is a move or trim on the timeline.
+            let moved = content.is_none() && s != l.start && ((e - s) - (l.end - l.start)).abs() < 1e-3;
+            let trimmed = content.is_none() && s != l.start && !moved;
+            if let (true, Content::Video { offset, .. } | Content::Audio { offset, .. }) = (trimmed, &l.content) {
+                // The left edge cannot be dragged to before the file begins.
+                s = s.max(l.start - offset / l.speed);
+            }
             check_times(s, e)?;
             if let Some(c) = &content {
                 check_content(c)?;
             }
             let l = &mut p.layers[i];
+            let delta = s - l.start;
+            if moved {
+                for prop in Prop::ALL {
+                    l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += delta);
+                }
+            }
+            if trimmed {
+                let speed = l.speed;
+                if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut l.content {
+                    *offset = (*offset + delta * speed).max(0.0);
+                }
+            }
             (l.start, l.end) = (s, e);
             if let Some(c) = content {
                 l.content = c;
@@ -262,6 +298,60 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 }
             }
             p.layers[i].effects = effects;
+        }
+        Command::Split { id, t } => {
+            let i = index_of(p, id)?;
+            let l = &p.layers[i];
+            if !(t > l.start + 0.01 && t < l.end - 0.01) {
+                return Err("the cut must be inside the layer".into());
+            }
+            if p.layers.len() >= 500 {
+                return Err("a project holds at most 500 layers".into());
+            }
+            let mut second = l.clone();
+            second.id = p.next_id;
+            p.next_id += 1;
+            let speed = second.speed;
+            if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut second.content {
+                *offset += (t - second.start) * speed;
+            }
+            (second.start, second.fade_in) = (t, 0.0);
+            let new_id = second.id;
+            let first = &mut p.layers[i];
+            (first.end, first.fade_out) = (t, 0.0);
+            p.layers.insert(i + 1, second);
+            return Ok(Some(new_id));
+        }
+        Command::SetClip { id, speed, crop, fade_in, fade_out } => {
+            let i = index_of(p, id)?;
+            let l = &p.layers[i];
+            if let Some(s) = speed {
+                if !(0.25..=4.0).contains(&s) {
+                    return Err("speed must be 0.25 to 4".into());
+                }
+                if s != 1.0 && !matches!(l.content, Content::Video { .. } | Content::Audio { .. }) {
+                    return Err("only video and audio have a speed".into());
+                }
+            }
+            if let Some(c) = crop {
+                let sides = [c.left, c.top, c.right, c.bottom];
+                if !sides.iter().all(|v| (0.0..1.0).contains(v)) || c.left + c.right > 0.95 || c.top + c.bottom > 0.95 {
+                    return Err("crop fractions must be 0 or more and leave some of the picture".into());
+                }
+            }
+            for f in [fade_in, fade_out].into_iter().flatten() {
+                if !(0.0..=MAX_SECONDS).contains(&f) {
+                    return Err("a fade is a number of seconds, 0 or more".into());
+                }
+            }
+            let l = &mut p.layers[i];
+            if let Some(s) = speed {
+                l.end = l.start + (l.end - l.start) * l.speed / s;
+                l.speed = s;
+            }
+            l.crop = crop.unwrap_or(l.crop);
+            l.fade_in = fade_in.unwrap_or(l.fade_in);
+            l.fade_out = fade_out.unwrap_or(l.fade_out);
         }
         Command::RemoveLayer { id } => {
             let i = index_of(p, id)?;

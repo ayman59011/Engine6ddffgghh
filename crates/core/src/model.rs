@@ -62,11 +62,45 @@ pub struct Layer {
     pub opacity: Track,
     pub blend: Blend,
     pub effects: Vec<Effect>,
+    /// Playback rate of video and audio.
+    #[serde(default = "one")]
+    pub speed: f32,
+    #[serde(default)]
+    pub crop: Crop,
+    /// Seconds over which the picture and sound appear and disappear.
+    #[serde(default)]
+    pub fade_in: f32,
+    #[serde(default)]
+    pub fade_out: f32,
+}
+
+/// Part cut from each side, as a fraction of the width or height.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 impl Layer {
     pub fn active(&self, t: f32) -> bool {
         self.visible && t >= self.start && t < self.end
+    }
+    /// 0 to 1: how far the fades let the layer through at `t`.
+    pub fn fade(&self, t: f32) -> f32 {
+        let ramp = |since: f32, length: f32| if length > 0.0 { (since / length).clamp(0.0, 1.0) } else { 1.0 };
+        ramp(t - self.start, self.fade_in).min(ramp(self.end - t, self.fade_out))
+    }
+    /// Seconds into the media file that show at `t`, or None for layers without a file that plays.
+    pub fn source_time(&self, t: f32) -> Option<f32> {
+        match &self.content {
+            Content::Video { offset, .. } | Content::Audio { offset, .. } => {
+                Some(((t - self.start) * self.speed + offset).max(0.0))
+            }
+            _ => None,
+        }
     }
     pub fn track(&self, p: Prop) -> &Track {
         match p {

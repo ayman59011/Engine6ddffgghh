@@ -16,6 +16,7 @@ const INSTRUCTIONS: &str = "Motion Studio edits videos and pictures made of laye
 Call get_project first. Change it with edit, which applies a list of commands as one undo step; \
 the user sees the change in the window at once. x and y are the centre of a layer in canvas pixels, \
 times are in seconds, colours are #rrggbb or #rrggbbaa. Animate with keyframe commands. \
+Cut a clip with split, then remove_layer the part you do not want. set_clip sets speed, crop and fades. \
 Check your work with preview at a few times before export. Arabic text is supported.";
 
 #[derive(Deserialize, JsonSchema)]

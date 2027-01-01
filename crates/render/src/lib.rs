@@ -1,4 +1,5 @@
 //! Turns a project into pixels: one frame for the preview, all of them for export.
+pub mod audio;
 mod effects;
 mod export;
 mod media;
@@ -37,7 +38,7 @@ impl Renderer {
         canvas.fill(Color::from_rgba8(r, g, b, a));
 
         for layer in p.layers.iter().filter(|l| l.active(t)) {
-            let opacity = layer.opacity.at(t).clamp(0.0, 1.0);
+            let opacity = layer.opacity.at(t).clamp(0.0, 1.0) * layer.fade(t);
             let scale = layer.scale.at(t);
             if opacity <= 0.0 || scale.abs() < 1e-3 {
                 continue;
@@ -70,7 +71,7 @@ impl Renderer {
 
     /// The layer's own picture at its natural size, or None if it draws nothing.
     fn source(&mut self, layer: &Layer, t: f32, fps: u32) -> Result<Option<Pixmap>, String> {
-        Ok(match &layer.content {
+        let picture = match &layer.content {
             Content::Rect { width, height, color, radius } => {
                 shape(*width, *height, color, |w, h| rounded(w, h, *radius))
             }
@@ -79,12 +80,13 @@ impl Renderer {
             }
             Content::Text { text, size, color } => self.text.draw(text, *size, color),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path))?),
-            Content::Video { path, offset, .. } => {
-                let at = (t - layer.start + offset).max(0.0);
+            Content::Video { path, .. } => {
+                let at = layer.source_time(t).unwrap_or(0.0);
                 Some(self.media.video(layer.id, &resolve(&self.base, path), at, fps)?)
             }
             Content::Audio { .. } => None,
-        })
+        };
+        Ok(picture.map(|p| crop(p, layer.crop)))
     }
 
     /// Natural size of a layer at `t`, before its scale. Used to pick layers on the canvas.
@@ -92,6 +94,16 @@ impl Renderer {
         let p = self.source(layer, t, fps).ok()??;
         Some((p.width() as f32, p.height() as f32))
     }
+}
+
+fn crop(pix: Pixmap, c: Crop) -> Pixmap {
+    if c == Crop::default() {
+        return pix;
+    }
+    let (w, h) = (pix.width() as f32, pix.height() as f32);
+    let (x, y) = ((c.left * w) as i32, (c.top * h) as i32);
+    let size = (((1.0 - c.left - c.right) * w) as u32, ((1.0 - c.top - c.bottom) * h) as u32);
+    IntRect::from_xywh(x, y, size.0.max(1), size.1.max(1)).and_then(|r| pix.clone_rect(r)).unwrap_or(pix)
 }
 
 fn shape(w: f32, h: f32, color: &str, path: impl Fn(f32, f32) -> Option<Path_>) -> Option<Pixmap> {

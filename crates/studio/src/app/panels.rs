@@ -47,6 +47,9 @@ impl App {
         if pressed(Modifiers::NONE, Key::Space) {
             self.playing = !self.playing;
         }
+        if pressed(Modifiers::NONE, Key::S) {
+            self.split();
+        }
         if let Some(id) = self.selected {
             if pressed(Modifiers::NONE, Key::Delete) {
                 self.change(Command::RemoveLayer { id });
@@ -82,6 +85,9 @@ impl App {
                 self.travel(true);
             }
             ui.separator();
+            if ui.add_enabled(self.selected.is_some(), egui::Button::new("Split (S)")).clicked() {
+                self.split();
+            }
             if ui.button(if self.playing { "Pause" } else { "Play" }).clicked() {
                 self.playing = !self.playing;
             }
@@ -337,6 +343,38 @@ impl App {
                     (Some(name), Some(content), Some(start), Some(end.max(start + 0.05)), Some(blend));
             }
             self.change(update);
+        }
+
+        ui.separator();
+        ui.heading("Clip");
+        let (mut speed, mut crop, mut fade_in, mut fade_out) = (layer.speed, layer.crop, layer.fade_in, layer.fade_out);
+        let mut clip = false;
+        if matches!(layer.content, Content::Video { .. } | Content::Audio { .. }) {
+            clip |= number(ui, "Speed", &mut speed, 0.01, 0.25..=4.0);
+        }
+        clip |= number(ui, "Fade in (s)", &mut fade_in, 0.05, 0.0..=MAX_SECONDS);
+        clip |= number(ui, "Fade out (s)", &mut fade_out, 0.05, 0.0..=MAX_SECONDS);
+        if !matches!(layer.content, Content::Audio { .. }) {
+            ui.collapsing("Crop", |ui| {
+                for (label, side) in [
+                    ("Left", &mut crop.left),
+                    ("Top", &mut crop.top),
+                    ("Right", &mut crop.right),
+                    ("Bottom", &mut crop.bottom),
+                ] {
+                    // Opposite sides together always leave some of the picture.
+                    clip |= ui.add(Slider::new(side, 0.0..=0.47).text(label)).changed();
+                }
+            });
+        }
+        if clip {
+            self.change(Command::SetClip {
+                id,
+                speed: Some(speed),
+                crop: Some(crop),
+                fade_in: Some(fade_in),
+                fade_out: Some(fade_out),
+            });
         }
 
         ui.separator();

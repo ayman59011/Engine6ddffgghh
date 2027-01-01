@@ -1,9 +1,9 @@
-use crate::{media, resolve, Renderer};
+use crate::{audio, media, Renderer};
 use image::codecs::gif::{GifEncoder, Repeat};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
-use studio_core::{Content, Project};
+use studio_core::Project;
 
 /// Writes the project to `out` as .mp4, .gif or .png (the frame at `at` seconds).
 /// `progress` gets 0 to 1 and returns false to cancel. The file appears only when complete.
@@ -71,28 +71,9 @@ fn mp4(
         "pipe:0",
     ]);
 
-    // Sound from audio and video layers, each delayed to where its layer starts.
-    let mut filters = Vec::new();
-    for l in p.layers.iter().filter(|l| l.visible && l.start < p.duration) {
-        let (Content::Audio { path, offset, volume } | Content::Video { path, offset, volume }) = &l.content else {
-            continue;
-        };
-        let file = resolve(base, path);
-        if *volume <= 0.0 || !media::probe(&file)?.has_audio {
-            continue;
-        }
-        let n = filters.len() + 1;
-        command
-            .args(["-protocol_whitelist", "file,pipe", "-ss", &offset.max(0.0).to_string()])
-            .args(["-t", &(l.end.min(p.duration) - l.start).to_string(), "-i"])
-            .arg(media::input(&file));
-        let ms = (l.start * 1000.0).round() as u64;
-        filters.push(format!("[{n}:a]adelay={ms}:all=1,volume={}[a{n}]", volume.min(4.0)));
-    }
+    let sound = audio::add_inputs(&mut command, p, base, 0.0, 1)?;
     command.args(["-map", "0:v"]);
-    if !filters.is_empty() {
-        let inputs: String = (1..=filters.len()).map(|n| format!("[a{n}]")).collect();
-        let graph = format!("{};{inputs}amix=inputs={}:normalize=0[mix]", filters.join(";"), filters.len());
+    if let Some(graph) = sound {
         command.args(["-filter_complex", &graph, "-map", "[mix]", "-c:a", "aac", "-b:a", "192k"]);
     }
     command

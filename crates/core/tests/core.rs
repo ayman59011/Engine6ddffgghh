@@ -66,3 +66,37 @@ fn every_template_builds() {
         assert!(!p.layers.is_empty(), "{name}");
     }
 }
+
+#[test]
+fn split_trim_speed_and_move() {
+    let mut p = Project { duration: 10.0, ..Project::default() };
+    let content = Content::Video { path: "a.mp4".into(), offset: 1.0, volume: 1.0 };
+    let layer = LayerSpec { content, name: None, start: Some(2.0), end: Some(8.0), x: None, y: None };
+    let id = apply(&mut p, Command::AddLayer { layer }).unwrap().unwrap();
+    let clip = |speed| Command::SetClip { id, speed: Some(speed), crop: None, fade_in: None, fade_out: None };
+    apply(&mut p, clip(2.0)).unwrap();
+    assert_eq!(p.layer(id).unwrap().end, 5.0);
+    let second = apply(&mut p, Command::Split { id, t: 3.0 }).unwrap().unwrap();
+    assert_eq!(p.layer(id).unwrap().end, 3.0);
+    assert_eq!(p.layer(second).unwrap().source_time(3.0), Some(3.0));
+    assert!(apply(&mut p, Command::Split { id, t: 4.0 }).is_err());
+
+    let times = |id, start, end| Command::UpdateLayer {
+        id,
+        name: None,
+        content: None,
+        start: Some(start),
+        end: Some(end),
+        visible: None,
+        blend: None,
+    };
+    // Trimming the left edge skips into the file; it cannot go before the file's start.
+    apply(&mut p, times(second, 4.0, 5.0)).unwrap();
+    assert_eq!(p.layer(second).unwrap().source_time(4.0), Some(5.0));
+    apply(&mut p, times(second, 0.0, 5.0)).unwrap();
+    assert_eq!(p.layer(second).unwrap().source_time(p.layer(second).unwrap().start), Some(0.0));
+    // Moving carries the animation along.
+    apply(&mut p, Command::Keyframe { id, prop: Prop::X, t: 2.5, value: 1.0, ease: Ease::Linear }).unwrap();
+    apply(&mut p, times(id, 5.0, 6.0)).unwrap();
+    assert_eq!(p.layer(id).unwrap().x.keys[0].t, 5.5);
+}

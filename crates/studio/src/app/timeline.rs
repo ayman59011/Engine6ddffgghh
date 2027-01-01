@@ -1,6 +1,7 @@
 use super::App;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense};
 use studio_core::*;
+use studio_render::audio::PEAKS_PER_SECOND;
 
 const ROW: f32 = 24.0;
 const NAMES: f32 = 130.0;
@@ -66,15 +67,37 @@ impl App {
                 if body.clicked() || body.drag_started() || first.drag_started() || second.drag_started() {
                     self.selected = Some(layer.id);
                 }
-                let length = layer.end - layer.start;
+                if body.drag_started() || first.drag_started() || second.drag_started() {
+                    let pressed = ui.input(|i| i.pointer.press_origin()).map_or(0.0, |p| p.x);
+                    self.drag_from = Some((layer.start, layer.end, pressed));
+                }
                 let (mut start, mut end) = (layer.start, layer.end);
-                if first.dragged() {
-                    start = (start + first.drag_delta().x / per_second).clamp(0.0, end - 0.05);
-                } else if second.dragged() {
-                    end = (end + second.drag_delta().x / per_second).clamp(start + 0.05, MAX_SECONDS);
-                } else if body.dragged() {
-                    start = (start + body.drag_delta().x / per_second).max(0.0);
-                    end = start + length;
+                if let Some((from, to, pressed)) = self.drag_from {
+                    let pointer = ui.input(|i| i.pointer.interact_pos()).map_or(pressed, |p| p.x);
+                    let moved = (pointer - pressed) / per_second;
+                    // Edges stick to the playhead, the project's ends and other layers; Alt turns this off.
+                    let near = |t: f32| {
+                        if ui.input(|i| i.modifiers.alt) {
+                            return None;
+                        }
+                        [0.0, duration, self.time]
+                            .into_iter()
+                            .chain(layers.iter().filter(|l| l.id != layer.id).flat_map(|l| [l.start, l.end]))
+                            .map(|s| s - t)
+                            .filter(|d| d.abs() * per_second <= 8.0)
+                            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    };
+                    let snap = |t: f32| t + near(t).unwrap_or(0.0);
+                    if first.dragged() {
+                        start = snap(from + moved).clamp(0.0, (end - 0.05).max(0.0));
+                    } else if second.dragged() {
+                        end = snap(to + moved).clamp(start + 0.05, MAX_SECONDS);
+                    } else if body.dragged() {
+                        let (s, e) = (from + moved, to + moved);
+                        let shift = [near(s), near(e)].into_iter().flatten().min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                        start = (s + shift.unwrap_or(0.0)).max(0.0);
+                        end = start + (to - from);
+                    }
                 }
                 if (start, end) != (layer.start, layer.end) {
                     self.change(Command::UpdateLayer {
@@ -86,6 +109,22 @@ impl App {
                         visible: None,
                         blend: None,
                     });
+                }
+                if let Content::Video { path, .. } | Content::Audio { path, .. } = &layer.content {
+                    let wave = self.wave(path, ui.ctx());
+                    let wave = wave.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(peaks) = wave.as_ref() {
+                        let clip = ui.clip_rect();
+                        let mut at = bar.min.x.max(clip.min.x);
+                        while at < bar.max.x.min(clip.max.x) {
+                            let source = layer.source_time((at - left) / per_second).unwrap_or(0.0);
+                            let index = (source * PEAKS_PER_SECOND as f32) as usize;
+                            let h = peaks.get(index).copied().unwrap_or(0.0) * (bar.height() / 2.0 - 1.0);
+                            let stroke = egui::Stroke::new(1.0, Color32::from_white_alpha(140));
+                            ui.painter().vline(at, bar.center().y - h..=bar.center().y + h, stroke);
+                            at += 2.0;
+                        }
+                    }
                 }
                 for prop in Prop::ALL {
                     for k in &layer.track(prop).keys {
