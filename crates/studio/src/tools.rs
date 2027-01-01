@@ -52,6 +52,17 @@ struct Export {
     /// For .png: the moment to save.
     #[serde(default)]
     t: f32,
+    /// Picture sizes as [width, height], such as [[1080, 1920], [1080, 1080]], to make one file for each,
+    /// named like `clip 1080x1920.mp4`. The project does not change. Leave out for its own size.
+    #[serde(default)]
+    sizes: Vec<[u32; 2]>,
+    /// With `sizes`: what covers the whole canvas covers the other sizes too, instead of leaving bars.
+    #[serde(default = "yes")]
+    fill: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -151,7 +162,10 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "Take out or blur what is behind the people in a video or picture layer, without a green screen. \
              Takes a while: several times the length of a video. Steady a shaky video first.",
         ),
-        tool::<Export>("export", "Export the project to MP4 (with sound), GIF, PNG, MP3 or WAV."),
+        tool::<Export>(
+            "export",
+            "Export the project to MP4 (with sound), GIF, PNG, MP3 or WAV, in one or several picture sizes.",
+        ),
     ];
     if speech::OFFERED {
         all.push(tool::<Speech>(
@@ -271,7 +285,16 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let out = dir.join(name);
             let options = Options { at: args.t, ..Options::default() };
-            studio_render::export(&store.load()?, store.dir(), &out, options, &mut |_| !stop.load(Ordering::Relaxed))?;
+            let go_on = &mut |_| !stop.load(Ordering::Relaxed);
+            if !args.sizes.is_empty() {
+                let (stem, kind) = (name.file_stem().unwrap_or_default(), name.extension().unwrap_or_default());
+                let (stem, kind) = (stem.to_string_lossy(), kind.to_string_lossy());
+                let file = |[w, h]: [u32; 2]| (dir.join(format!("{stem} {w}x{h}.{kind}")), (w, h));
+                let files: Vec<_> = args.sizes.into_iter().map(file).collect();
+                studio_render::export_sizes(&store.load()?, store.dir(), &files, args.fill, options, go_on)?;
+                return text(json!({ "saved": files.iter().map(|f| &f.0).collect::<Vec<_>>() }));
+            }
+            studio_render::export(&store.load()?, store.dir(), &out, options, go_on)?;
             text(json!({ "saved": out }))
         }
         _ => Err(format!("there is no tool named {name}")),

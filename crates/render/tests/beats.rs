@@ -1,4 +1,5 @@
 //! Music of a known speed is made here, so the beats that are found can be measured.
+use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
 use studio_render::beats;
 
@@ -41,11 +42,11 @@ fn song(t: f32, period: f32, from: f32) -> f32 {
     let beat = (t / period) as u32;
     let since = t % period;
     let half = t % (period / 2.0);
-    let kick = (2.0 * 3.1416 * 55.0 * since).sin() * (-since * 18.0).exp() * 0.5;
+    let kick = (TAU * 55.0 * since).sin() * (-since * 18.0).exp() * 0.5;
     let snare = if beat % 2 == 1 { noise(t) * (-since * 25.0).exp() * 0.25 } else { 0.0 };
     let hat = noise(t + 9.0) * (-half * 60.0).exp() * 0.12;
     let note = [220.0, 174.6, 261.6, 196.0][(beat / 4 % 4) as usize];
-    let chord = [1.0, 1.26, 1.5].iter().map(|k| (2.0 * 3.1416 * note * k * t).sin()).sum::<f32>() * 0.06;
+    let chord = [1.0, 1.26, 1.5].iter().map(|k| (TAU * note * k * t).sin()).sum::<f32>() * 0.06;
     kick + snare + hat + chord
 }
 

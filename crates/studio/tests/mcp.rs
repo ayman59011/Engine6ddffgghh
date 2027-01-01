@@ -57,6 +57,11 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     assert!(!failed, "{answer}");
     assert!(home.join("exports/out.mp4").metadata().unwrap().len() > 1000);
 
+    let sizes = json!({ "filename": "out.png", "sizes": [[90, 160], [100, 100]] });
+    let (failed, answer) = call("export", sizes).await;
+    assert!(!failed, "{answer}");
+    assert!(home.join("exports/out 90x160.png").exists() && home.join("exports/out 100x100.png").exists());
+
     // Mistakes come back as errors the model can read, and nothing escapes the folder.
     assert!(call("edit", json!({ "commands": [{ "op": "remove_layer", "id": 999 }] })).await.0);
     assert!(call("export", json!({ "filename": "../x.mp4" })).await.0);

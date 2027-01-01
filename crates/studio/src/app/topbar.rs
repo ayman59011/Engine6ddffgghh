@@ -122,10 +122,14 @@ impl App {
             drop(s);
             self.export = None;
             match done {
-                Ok(file) => {
+                Ok((file, count)) => {
                     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let text =
-                        if rtl() { format!("اكتمل التصدير: {name}") } else { format!("Exported {name}") };
+                    let text = match (count, rtl()) {
+                        (1, true) => format!("اكتمل التصدير: {name}"),
+                        (1, false) => format!("Exported {name}"),
+                        (_, true) => format!("اكتمل التصدير. عدد الملفات: {count}"),
+                        (_, false) => format!("Exported {count} files"),
+                    };
                     self.toast(Kind::Good, text, Some(file));
                 }
                 Err(e) => self.fail(e),
@@ -151,6 +155,15 @@ impl App {
         let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &["json"]).set_file_name(name);
         let Some(path) = dialog.save_file() else { return };
         // Media beside the project is named relative to it, which would break in another folder.
+        let data = serde_json::to_vec_pretty(&self.with_whole_paths()).unwrap_or_default();
+        match std::fs::write(&path, data) {
+            Ok(()) => self.toast(Kind::Good, t("حُفظت النسخة", "Copy saved"), Some(path)),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// The project with the full path of every file it uses.
+    pub(super) fn with_whole_paths(&self) -> studio_core::Project {
         let mut copy = self.project.clone();
         let whole = |p: &mut String| *p = self.store.dir().join(&*p).to_string_lossy().into_owned();
         copy.media.iter_mut().for_each(whole);
@@ -168,11 +181,7 @@ impl App {
                 }
             }
         }
-        let data = serde_json::to_vec_pretty(&copy).unwrap_or_default();
-        match std::fs::write(&path, data) {
-            Ok(()) => self.toast(Kind::Good, t("حُفظت النسخة", "Copy saved"), Some(path)),
-            Err(e) => self.fail(e.to_string()),
-        }
+        copy
     }
 }
 

@@ -111,6 +111,29 @@ impl Thumbs {
         self.ready.get(&still)?.as_ref()
     }
 
+    /// The project at `t` in another picture size. `version` changes when the project does.
+    pub fn sized(
+        &mut self,
+        version: &str,
+        size: (u32, u32),
+        fill: bool,
+        t: f32,
+        project: &Project,
+    ) -> Option<&TextureHandle> {
+        let now = format!("size:{version}:");
+        let key = format!("{now}{size:?}:{fill}");
+        if !self.ready.contains_key(&key) {
+            self.ready.retain(|k, _| !k.starts_with("size:") || k.starts_with(&now));
+            let p = project.clone();
+            self.ask(&key, move |r| {
+                let covering = if fill { r.covering(&p).ok()? } else { Vec::new() };
+                let p = studio_render::resized(&p, size, &covering).ok()?;
+                r.frame(&p, t, 192.0 / size.0.max(size.1) as f32).ok()
+            });
+        }
+        self.ready.get(&key)?.as_ref()
+    }
+
     /// Picture `index` of `count` spread over a file.
     pub fn file(&mut self, path: &Path, seconds: f32, index: usize, count: usize) -> Option<&TextureHandle> {
         let key = format!("{}#{index}/{count}", path.display());

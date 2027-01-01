@@ -2,7 +2,7 @@
 use super::lang::{self, rtl, t};
 use super::theme::*;
 use super::widgets::*;
-use super::{icons, lock, App, Kind, Tools};
+use super::{catalog, icons, lock, App, Kind, Tools};
 use eframe::egui::{self, vec2, Align2, Id, Rect, Sense, Ui};
 use std::path::Path;
 use studio_render::{hardware_encoder, Options};
@@ -17,6 +17,10 @@ pub struct State {
     fps: u32,
     quality: f32,
     hardware: bool,
+    /// Several picture sizes at once, which ones, and whether pictures fill them.
+    several: bool,
+    sizes: [bool; 5],
+    fill: bool,
 }
 
 impl Default for State {
@@ -30,6 +34,9 @@ impl Default for State {
             fps: 0,
             quality: 0.66,
             hardware: false,
+            several: false,
+            sizes: [true, true, true, false, false],
+            fill: true,
         }
     }
 }
@@ -96,7 +103,15 @@ impl App {
         let p = &self.project;
         let own = p.width.min(p.height);
         let picture = !matches!(format, "mp3" | "wav");
-        if picture {
+        if format == "mp4" {
+            switch(ui, t("عدة مقاسات معًا", "Several sizes at once"), &mut self.dialog.several);
+        }
+        let several = format == "mp4" && self.dialog.several;
+        if several {
+            self.size_cards(ui);
+        }
+        let p = &self.project;
+        if picture && !several {
             let mut sides = vec![(0, format!("{} ({own}p)", t("مثل المشروع", "Same as project")))];
             for s in [360, 480, 720, 1080, 1440, 2160] {
                 if s != own {
@@ -105,7 +120,7 @@ impl App {
             }
             choose(ui, t("الدقة", "Resolution"), &mut self.dialog.side, &sides);
         }
-        let scale = if self.dialog.side == 0 { 1.0 } else { self.dialog.side as f32 / own as f32 };
+        let scale = if self.dialog.side == 0 || several { 1.0 } else { self.dialog.side as f32 / own as f32 };
         if matches!(format, "mp4" | "gif") {
             let mut rates = vec![(0, format!("{} ({})", t("مثل المشروع", "Same as project"), p.fps))];
             rates.extend([10, 15, 24, 30, 60].map(|f| (f, f.to_string())));
@@ -122,7 +137,7 @@ impl App {
                 switch(ui, text, &mut self.dialog.hardware);
             }
         }
-        if picture {
+        if picture && !several {
             let (w, h) = ((p.width as f32 * scale).round(), (p.height as f32 * scale).round());
             let text = if format == "png" {
                 format!("{w}×{h}")
@@ -134,7 +149,10 @@ impl App {
             hint(ui, &text);
         }
         ui.add_space(8.0);
-        let free = self.export.is_none() && (ready || matches!(format, "gif" | "png"));
+        let chosen: Vec<(u32, u32)> =
+            catalog::sizes().iter().zip(self.dialog.sizes).filter(|s| s.1).map(|(s, _)| (s.0, s.1)).collect();
+        let free =
+            self.export.is_none() && (ready || matches!(format, "gif" | "png")) && (!several || !chosen.is_empty());
         let (width, name) = (ui.available_width(), self.project.name.clone());
         ui.add_enabled_ui(free, |ui| {
             let about = Tip(
@@ -145,20 +163,87 @@ impl App {
                 ),
                 "",
             );
-            let text = t("اختر المكان وصدّر", "Choose place and export");
-            if button(ui, Some(icons::EXPORT), text, true, width, about).clicked() {
+            let text = match several {
+                true if rtl() => format!("اختر المجلد وصدّر ({})", chosen.len()),
+                true => format!("Choose folder and export ({})", chosen.len()),
+                false => t("اختر المكان وصدّر", "Choose place and export").to_string(),
+            };
+            if button(ui, Some(icons::EXPORT), &text, true, width, about).clicked() {
+                let d = &self.dialog;
+                let options = Options { scale, fps: d.fps, quality: d.quality, at: self.time, hardware: d.hardware };
+                if several {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.flush();
+                        self.export_sizes(&folder, &chosen, self.dialog.fill, options, ui.ctx().clone());
+                        self.dialog.export = false;
+                    }
+                    return;
+                }
                 let file =
                     rfd::FileDialog::new().add_filter(format, &[format]).set_file_name(format!("{name}.{format}"));
                 if let Some(path) = file.save_file() {
                     self.flush();
-                    let d = &self.dialog;
-                    let options =
-                        Options { scale, fps: d.fps, quality: d.quality, at: self.time, hardware: d.hardware };
                     self.export_to(path, options, ui.ctx().clone());
                     self.dialog.export = false;
                 }
             }
         });
+    }
+
+    /// A small picture of the project in each size, to switch on and off.
+    fn size_cards(&mut self, ui: &mut Ui) {
+        let sizes = catalog::sizes();
+        let (fill, at) = (self.dialog.fill, self.time);
+        let version = format!("{}:{:?}:{at}", self.store.path.display(), self.modified);
+        let project = self.with_whole_paths();
+        let mut clicked = None;
+        grid(ui, sizes.len(), 80.0, 112.0, |ui, i, rect, response| {
+            let (w, h, name, _) = sizes[i];
+            let on = self.dialog.sizes[i];
+            let top = Rect::from_min_size(rect.min, vec2(rect.width(), 74.0));
+            ui.painter().rect_filled(top, RADIUS, BACK);
+            let k = ((top.width() - 12.0) / w as f32).min((top.height() - 12.0) / h as f32);
+            let area = Rect::from_center_size(top.center(), vec2(w as f32, h as f32) * k);
+            match self.thumbs.sized(&version, (w, h), fill, at, &project) {
+                Some(picture) => {
+                    let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                    let shade = if on { egui::Color32::WHITE } else { egui::Color32::from_gray(110) };
+                    ui.painter().image(picture.id(), area, uv, shade);
+                }
+                None => _ = ui.painter().rect_filled(area, 2, RAISED),
+            }
+            let edge = if on {
+                ACCENT
+            } else if response.hovered() {
+                WEAK
+            } else {
+                LINE
+            };
+            let width = if on { 2.0 } else { 1.0 };
+            ui.painter().rect_stroke(top, RADIUS, egui::Stroke::new(width, edge), egui::StrokeKind::Inside);
+            if on {
+                let mark = top.right_top() + vec2(-11.0, 11.0);
+                ui.painter().circle_filled(mark, 7.5, ACCENT);
+                paint_icon(ui.painter(), mark, icons::CHECK, 10.0, BACK);
+            }
+            let line = |y: f32| Rect::from_min_size(egui::pos2(rect.min.x, y), vec2(rect.width(), 18.0));
+            write(ui.painter(), line(top.max.y + 2.0), name, 12.0, if on { TEXT } else { WEAK }, Side::Center);
+            write(ui.painter(), line(top.max.y + 18.0), &format!("{w}×{h}"), 11.0, FAINT, Side::Center);
+            if response.clicked() {
+                clicked = Some(i);
+            }
+        });
+        if let Some(i) = clicked {
+            self.dialog.sizes[i] = !self.dialog.sizes[i];
+        }
+        switch(ui, t("املأ الإطار", "Fill the frame"), &mut self.dialog.fill);
+        hint(
+            ui,
+            t(
+                "الفيديو أو الصورة التي تغطي الشاشة تبقى مغطية لها، فتُقص أطرافها بدل ظهور أشرطة. مشروعك لا يتغير",
+                "A video or picture that covers the screen keeps covering it: its edges are cut instead of showing bars. Your project does not change",
+            ),
+        );
     }
 
     fn settings_page(&mut self, ui: &mut Ui) {

@@ -92,7 +92,8 @@ fn icon() -> egui::IconData {
 struct Export {
     progress: f32,
     cancel: bool,
-    done: Option<Result<PathBuf, String>>,
+    /// The last file, and how many were made.
+    done: Option<Result<(PathBuf, usize), String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -704,18 +705,51 @@ impl App {
     }
 
     fn export_to(&mut self, out: PathBuf, options: studio_render::Options, ctx: egui::Context) {
+        self.export_with(ctx, move |p, base, go_on| {
+            studio_render::export(p, base, &out, options, go_on).map(|_| (out, 1))
+        });
+    }
+
+    /// Exports each size to its own file in a folder, beside any earlier ones.
+    fn export_sizes(
+        &mut self,
+        folder: &Path,
+        sizes: &[(u32, u32)],
+        fill: bool,
+        options: studio_render::Options,
+        ctx: egui::Context,
+    ) {
+        let name = &self.project.name;
+        let free = |(w, h): (u32, u32)| {
+            let first = folder.join(format!("{name} {w}x{h}.mp4"));
+            let more = (2..1000).map(|i| folder.join(format!("{name} {w}x{h} ({i}).mp4")));
+            std::iter::once(first.clone()).chain(more).find(|f| !f.exists()).unwrap_or(first)
+        };
+        let files: Vec<_> = sizes.iter().map(|s| (free(*s), *s)).collect();
+        let Some(last) = files.last().map(|f| f.0.clone()) else { return };
+        self.export_with(ctx, move |p, base, go_on| {
+            studio_render::export_sizes(p, base, &files, fill, options, go_on).map(|_| (last, files.len()))
+        });
+    }
+
+    /// Exports on another thread. `work` returns the last file and how many there are.
+    fn export_with(
+        &mut self,
+        ctx: egui::Context,
+        work: impl FnOnce(&Project, &Path, &mut dyn FnMut(f32) -> bool) -> Result<(PathBuf, usize), String> + Send + 'static,
+    ) {
         let state = Arc::new(Mutex::new(Export::default()));
         self.export = Some(state.clone());
         self.playing = false;
         let (project, base) = (self.project.clone(), self.store.dir().to_path_buf());
         std::thread::spawn(move || {
-            let result = studio_render::export(&project, &base, &out, options, &mut |done| {
+            let result = work(&project, &base, &mut |done| {
                 let mut s = lock(&state);
                 s.progress = done;
                 ctx.request_repaint();
                 !s.cancel
             });
-            lock(&state).done = Some(result.map(|_| out));
+            lock(&state).done = Some(result);
             ctx.request_repaint();
         });
     }

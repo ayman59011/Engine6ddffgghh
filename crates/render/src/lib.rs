@@ -8,12 +8,14 @@ pub mod fonts;
 pub mod lut;
 pub mod media;
 mod shapes;
+mod sizes;
 pub mod steady;
 mod stretch;
 mod style;
 mod text;
 
 pub use export::{export, hardware_encoder, Options};
+pub use sizes::{export_sizes, resized, Covering};
 
 use rayon::prelude::*;
 use std::collections::HashMap;
