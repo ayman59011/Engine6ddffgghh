@@ -5,7 +5,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
-use crate::{bring, follow, voice};
+use crate::{bring, follow, shelf, voice};
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,8 @@ enum Done {
     Said(voice::Spoken, f32, bool),
     /// Pages of a PDF.
     Pages(bring::Brought),
+    /// A sound, its key, and where it goes; None only to hear it.
+    Sound(shelf::Ready, String, Option<(u64, f32)>),
 }
 
 #[derive(Default)]
@@ -61,6 +63,21 @@ impl App {
     pub(super) fn start_bringing(&mut self, file: PathBuf, pages: std::ops::Range<usize>, ctx: egui::Context) {
         let name = t("يجهّز صفحات PDF", "Reading the PDF");
         self.work_on(0, name, ctx, move |p, base, tell| bring::pages(p, base, &file, pages, tell).map(Done::Pages));
+    }
+
+    /// Gets a sound to hear it, or to add it at the playhead.
+    pub(super) fn get_sound(&mut self, sound: shelf::Sound, add: bool, ctx: egui::Context) {
+        let name = match sound {
+            shelf::Sound::Song(id) if !shelf::here(id) => t("ينزّل المقطوعة", "Fetching the music"),
+            _ => t("يجهّز الصوت", "Making the sound"),
+        };
+        if self.work.is_some() {
+            return self.note(t("انتظر حتى ينتهي العمل الجاري", "Wait for the work in progress"));
+        }
+        let to = add.then_some((self.project.page, self.time));
+        self.work_on(0, name, ctx, move |_, _, tell| {
+            shelf::ready(&sound, tell).map(|r| Done::Sound(r, sound.key(), to))
+        });
     }
 
     fn work_on(
@@ -119,6 +136,8 @@ impl App {
             }
             Ok(Done::Said(spoken, at, subtitles)) => return self.put_speech(&spoken, at, subtitles, same),
             Ok(Done::Pages(brought)) => return self.put_pages(&brought, same),
+            Ok(Done::Sound(ready, key, None)) => return self.hear(&ready, key),
+            Ok(Done::Sound(ready, _, Some((page, at)))) => return self.put_sound(&ready, page, at, same),
             Ok(Done::Path(found)) => return self.go_along(&found, id, there),
             Ok(Done::File(made)) => there.and_then(|p| p.layer(id).and_then(|l| made.replace(l, self.store.dir()))),
         };
@@ -149,6 +168,22 @@ impl App {
             self.flush();
             let text = t("أُضيف التعليق الصوتي عند المؤشر", "The speech was added at the playhead");
             self.toast(Kind::Good, text, None);
+        }
+    }
+
+    fn put_sound(&mut self, ready: &shelf::Ready, page: u64, at: f32, same: bool) {
+        if !same || !self.project.page_ids().contains(&page) {
+            return self.note(t("تغيّر المشروع، فلم يُضف الصوت", "The project changed, so the sound was not added"));
+        }
+        self.open_page(page);
+        match ready.commands(&self.project, self.store.dir(), at) {
+            Ok(commands) => {
+                if self.change_all(commands).is_some() {
+                    self.flush();
+                    self.toast(Kind::Good, t("أُضيف الصوت عند المؤشر", "The sound was added at the playhead"), None);
+                }
+            }
+            Err(e) => self.fail(e),
         }
     }
 

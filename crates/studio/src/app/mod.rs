@@ -13,6 +13,7 @@ mod narration;
 mod pages;
 mod player;
 mod recorder;
+mod shelf;
 mod speech;
 mod start;
 mod theme;

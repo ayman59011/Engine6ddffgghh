@@ -25,6 +25,7 @@ pub struct State {
     whole_project: bool,
     /// Which of `catalog::template_groups` is shown.
     group: usize,
+    pub(super) shelf: super::shelf::State,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +46,7 @@ impl Default for State {
             title: String::new(),
             whole_project: false,
             group: 0,
+            shelf: Default::default(),
         }
     }
 }
@@ -403,6 +405,7 @@ impl App {
             let layer = LayerSpec { content, start: Some(start), end: Some(end), ..LayerSpec::default() };
             self.change(Command::AddLayer { layer });
         }
+        section(ui, t("ملصقات", "Stickers"), true, |ui| self.stickers(ui));
         let (w, h) = (self.project.width as f32, self.project.height as f32);
         let all = catalog::particles(w, h);
         let mut add = None;
@@ -522,6 +525,7 @@ impl App {
         }
         let files: Vec<String> = self.project.media.iter().filter(|m| is_sound(m)).cloned().collect();
         self.files(ui, &files);
+        self.ready_sounds(ui);
         section(ui, t("القص على الإيقاع", "Cut to the beat"), true, |ui| self.beat_tools(ui, width));
         section(ui, t("أدوات المقطع المحدد", "Tools for the selected clip"), true, |ui| {
             let layer = self.current().cloned();

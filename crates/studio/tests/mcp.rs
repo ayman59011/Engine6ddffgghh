@@ -18,6 +18,8 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     assert_eq!(
         names,
         [
+            "add_sound",
+            "add_sticker",
             "caption_speech",
             "cut_out_people",
             "cut_to_beat",
@@ -54,6 +56,15 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     ] });
     let (failed, answer) = call("edit", edit).await;
     assert!(!failed, "{answer}");
+
+    for (tool, all) in [("add_sound", "whoosh"), ("add_sticker", "red-heart")] {
+        let (failed, answer) = call(tool, json!({})).await;
+        assert!(!failed && answer.to_string().contains(all), "{answer}");
+        assert!(call(tool, json!({ "name": "nothing like it" })).await.0);
+        let (failed, answer) = call(tool, json!({ "name": all, "start": 0.2 })).await;
+        assert!(!failed && answer.to_string().contains("id"), "{answer}");
+        assert!(!call("undo", json!({})).await.0);
+    }
 
     let (failed, answer) = call("preview", json!({ "t": 0.9 })).await;
     assert!(!failed && answer[0]["type"] == "image", "{answer}");

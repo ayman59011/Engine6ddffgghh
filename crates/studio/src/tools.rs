@@ -1,11 +1,12 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, follow, rhythm, speech, voice};
+use crate::{current, edited, facts, files, follow, rhythm, shelf, speech, voice};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use studio_core::{pages, Command, Content, Project, Store, FONTS, TEMPLATES};
+use studio_render::compose::{self, Mood, Wish};
 use studio_render::{audio, fonts, steady, Options, Renderer};
 
 pub const INSTRUCTIONS: &str = "Motion Studio edits videos and pictures made of layers on a timeline. \
@@ -210,6 +211,38 @@ struct Speak {
     subtitles: bool,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct AddSound {
+    /// A short effect, a mood of generated music, or the number of a recorded song. Leave out to get the list.
+    name: Option<String>,
+    /// Seconds on the project timeline.
+    #[serde(default)]
+    start: f32,
+    /// Length of generated music, 4 to 600. Leave out to go on to the end of the project.
+    seconds: Option<f32>,
+    /// Beats in a minute of generated music, 50 to 180. Leave out for what suits the mood.
+    tempo: Option<f32>,
+    /// Another number gives another piece of the same mood.
+    #[serde(default)]
+    variation: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AddSticker {
+    /// Leave out to get the list of names.
+    name: Option<String>,
+    /// Centre in canvas pixels; the middle of the canvas if left out.
+    x: Option<f32>,
+    y: Option<f32>,
+    /// Width in canvas pixels; a third of the canvas's shorter side if left out.
+    size: Option<f32>,
+    /// Seconds on the project timeline.
+    #[serde(default)]
+    start: f32,
+    /// The end of the project if left out.
+    end: Option<f32>,
+}
+
 fn first_voice() -> String {
     voice::NAMES[0].into()
 }
@@ -283,6 +316,12 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "Read a text aloud with a computer voice and add it to the timeline, as a voice-over. Takes about a \
              third of its length. Never use it to pose as a real person.",
         ),
+        tool::<AddSound>(
+            "add_sound",
+            "Add background music or a short sound effect. Without a name it lists the effects, the moods of \
+             music the app generates, and recorded songs listed as CC0, which are downloaded from huggingface.co.",
+        ),
+        tool::<AddSticker>("add_sticker", "Add a ready sticker picture. Without a name it lists them all."),
         tool::<Export>(
             "export",
             "Export the project to MP4 (with sound), GIF, PNG, PDF (every page), MP3 or WAV, in one or several \
@@ -457,6 +496,58 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let (p, created) = store.edit(commands)?;
             let layer = created.last().and_then(|id| p.layer(*id));
             text(json!({ "id": layer.map(|l| l.id), "start": args.start, "end": layer.map(|l| l.end) }))
+        }
+        "add_sound" => {
+            let args: AddSound = read(args)?;
+            let p = store.load()?;
+            let Some(name) = args.name else {
+                let song = |s: &shelf::Song| {
+                    json!({ "number": s.id, "title": s.title, "artist": s.artist,
+                        "mood": format!("{:?}", s.feel).to_lowercase(), "seconds": s.seconds })
+                };
+                return text(json!({
+                    "effects": compose::EFFECTS,
+                    "generated_music": Mood::ALL.map(Mood::name),
+                    "songs": shelf::SONGS.iter().map(song).collect::<Vec<_>>(),
+                }));
+            };
+            if !(0.0..studio_core::MAX_SECONDS).contains(&args.start) {
+                return Err("start must be 0 or later".into());
+            }
+            let sound = if let Some(effect) = compose::EFFECTS.iter().find(|e| **e == name) {
+                shelf::Sound::Effect(effect)
+            } else if let Some(mood) = Mood::ALL.into_iter().find(|m| m.name() == name) {
+                let seconds = args.seconds.unwrap_or(p.duration - args.start).clamp(4.0, 600.0);
+                let tempo = args.tempo.unwrap_or(mood.tempo()).clamp(50.0, 180.0);
+                shelf::Sound::Made(Wish { mood, seconds, tempo, number: args.variation })
+            } else {
+                let id = name.parse().ok().filter(|id| shelf::SONGS.iter().any(|s| s.id == *id));
+                shelf::Sound::Song(id.ok_or("no such sound: call add_sound without a name for the list")?)
+            };
+            // A song may have to be fetched, which the thread that serves the tools cannot do.
+            let ready =
+                std::thread::scope(|s| s.spawn(|| shelf::ready(&sound, &mut |_| !stop.load(Ordering::Relaxed))).join())
+                    .map_err(|_| "the sound failed")??;
+            let (p, created) = store.edit(ready.commands(&store.load()?, store.dir(), args.start)?)?;
+            let layer = created.last().and_then(|id| p.layer(*id));
+            text(json!({ "id": layer.map(|l| l.id), "start": args.start, "end": layer.map(|l| l.end) }))
+        }
+        "add_sticker" => {
+            let args: AddSticker = read(args)?;
+            let Some(name) = args.name else {
+                let names = |g: &shelf::Group| g.stickers.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+                let groups = shelf::stickers().iter().map(|g| (g.english.clone(), json!(names(g))));
+                return text(Value::Object(groups.collect()));
+            };
+            let p = store.load()?;
+            let end = args.end.unwrap_or(p.duration.max(args.start + 0.1));
+            let mut command = shelf::sticker(&p, store.dir(), &name, (args.start, end))?;
+            if let Command::AddLayer { layer } = &mut command {
+                (layer.x, layer.y) = (args.x.or(layer.x), args.y.or(layer.y));
+                layer.scale = args.size.map(|s| s / shelf::SIDE).or(layer.scale);
+            }
+            let (_, created) = store.edit(vec![command])?;
+            text(json!({ "id": created.last() }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

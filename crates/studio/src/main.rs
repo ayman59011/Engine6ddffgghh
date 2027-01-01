@@ -18,6 +18,7 @@ mod mcp;
 mod pack;
 mod report;
 mod rhythm;
+mod shelf;
 mod speech;
 mod tools;
 mod voice;

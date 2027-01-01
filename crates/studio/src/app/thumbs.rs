@@ -162,6 +162,12 @@ impl Thumbs {
         self.ready.get(&key)?.as_ref()
     }
 
+    pub fn sticker(&mut self, name: &'static str) -> Option<&TextureHandle> {
+        let key = format!("sticker:{name}");
+        self.ask(&key, move |_| media::thumbnail_of(crate::shelf::picture(name)?, 96).ok());
+        self.ready.get(&key)?.as_ref()
+    }
+
     /// Length and size of a file, once read.
     pub fn facts(&mut self, path: &Path) -> Option<Facts> {
         if let Some(f) = lock(&self.queue.facts).get(path) {

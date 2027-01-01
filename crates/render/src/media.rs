@@ -409,9 +409,7 @@ impl Media {
 pub fn thumbnail(path: &Path, seconds: f32, height: u32) -> Result<Pixmap, String> {
     let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if IMAGES.contains(&kind.as_str()) {
-        let small = image::open(path).map_err(|e| e.to_string())?.thumbnail(height * 4, height).to_rgba8();
-        let (w, h) = small.dimensions();
-        return premultiply(small.into_raw(), w, h);
+        return small(&image::open(path).map_err(|e| e.to_string())?, height);
     }
     let info = probe(path)?;
     if info.width == 0 {
@@ -420,6 +418,17 @@ pub fn thumbnail(path: &Path, seconds: f32, height: u32) -> Result<Pixmap, Strin
     let size = (scaled(info.width, height as f32 / info.height.max(1) as f32), height);
     let first = frame_number(seconds, 10);
     Decoder::start(path, 10, first, size)?.read(first)
+}
+
+fn small(picture: &image::DynamicImage, height: u32) -> Result<Pixmap, String> {
+    let small = picture.thumbnail(height * 4, height).to_rgba8();
+    let (w, h) = small.dimensions();
+    premultiply(small.into_raw(), w, h)
+}
+
+/// The same of a picture file in memory.
+pub fn thumbnail_of(data: &[u8], height: u32) -> Result<Pixmap, String> {
+    small(&image::load_from_memory(data).map_err(|e| e.to_string())?, height)
 }
 
 /// File types that the app opens.

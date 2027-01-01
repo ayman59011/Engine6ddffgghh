@@ -271,19 +271,28 @@ pub fn speak(
     // As loud as recorded speech usually is.
     let top = sound.iter().fold(0.0f32, |t, v| t.max(v.abs()));
     let gain = if top > 0.01 { 0.8 / top } else { 1.0 };
-    let bytes = sound.len() as u32 * 2;
-    let mut data = Vec::with_capacity(bytes as usize + 44);
-    data.extend(b"RIFF");
-    data.extend((36 + bytes).to_le_bytes());
-    data.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    data.extend(RATE.to_le_bytes());
-    data.extend((RATE * 2).to_le_bytes());
-    data.extend(b"\x02\0\x10\0data");
-    data.extend(bytes.to_le_bytes());
-    data.extend(sound.iter().flat_map(|v| (((v * gain).clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+    let count = sound.len();
+    let data = wav(sound.into_iter().map(|v| v * gain), count, 1, RATE);
     std::fs::create_dir_all(out.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
     std::fs::write(out, data).map_err(|e| e.to_string())?;
     Ok(said)
+}
+
+/// A 16-bit WAV file of `count` samples, those of all channels in turn.
+pub(crate) fn wav(samples: impl Iterator<Item = f32>, count: usize, channels: u16, rate: u32) -> Vec<u8> {
+    let bytes = count as u32 * 2;
+    let mut data = Vec::with_capacity(bytes as usize + 44);
+    data.extend(b"RIFF");
+    data.extend((36 + bytes).to_le_bytes());
+    data.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+    data.extend(channels.to_le_bytes());
+    data.extend(rate.to_le_bytes());
+    data.extend((rate * 2 * channels as u32).to_le_bytes());
+    data.extend((2 * channels).to_le_bytes());
+    data.extend(b"\x10\0data");
+    data.extend(bytes.to_le_bytes());
+    data.extend(samples.flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+    data
 }
 
 #[cfg(test)]

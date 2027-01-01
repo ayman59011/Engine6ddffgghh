@@ -130,6 +130,8 @@ fn step(name: &str, args: &serde_json::Value) -> (char, String) {
         "cut_out_people" => plain(icons::USER, t("يقصّ الأشخاص", "Cutting out people")),
         "remove_object" => plain(icons::ERASER, t("يحذف عنصرًا", "Removing something")),
         "enlarge" => plain(icons::ZOOM_IN, t("يرفع الدقة", "Raising the resolution")),
+        "add_sound" => plain(icons::AUDIO, t("يضيف صوتًا", "Adding a sound")),
+        "add_sticker" => plain(icons::SHAPES, t("يضيف ملصقًا", "Adding a sticker")),
         "speak" => plain(icons::MIC, t("ينطق النص", "Reading aloud")),
         "caption_speech" => plain(icons::SUBTITLES, t("يكتب الكلام", "Writing down speech")),
         "track" => plain(icons::TARGET, t("يتتبّع عنصرًا", "Following something")),
