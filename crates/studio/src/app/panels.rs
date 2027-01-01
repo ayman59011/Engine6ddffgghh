@@ -28,6 +28,30 @@ fn number(ui: &mut egui::Ui, label: &str, v: &mut f32, speed: f32, range: std::o
     .inner
 }
 
+fn transition(ui: &mut egui::Ui, label: &str, value: &mut Option<Transition>) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let name = value.map_or("None".to_string(), |t| format!("{:?}", t.kind));
+        egui::ComboBox::from_id_salt(label).width(100.0).selected_text(name).show_ui(ui, |ui| {
+            if ui.selectable_label(value.is_none(), "None").clicked() {
+                *value = None;
+                changed = true;
+            }
+            for kind in TransitionKind::ALL {
+                if ui.selectable_label(value.is_some_and(|t| t.kind == kind), format!("{kind:?}")).clicked() {
+                    *value = Some(Transition { kind, seconds: value.map_or(0.6, |t| t.seconds) });
+                    changed = true;
+                }
+            }
+        });
+        ui.label(label);
+        if let Some(t) = value {
+            changed |= ui.add(DragValue::new(&mut t.seconds).speed(0.02).range(0.05..=30.0).suffix(" s")).changed();
+        }
+    });
+    changed
+}
+
 fn layer_command(id: u64) -> Command {
     Command::UpdateLayer { id, name: None, content: None, start: None, end: None, visible: None, blend: None }
 }
@@ -149,7 +173,9 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let white = || "#ffffff".to_string();
                 if ui.button("Text").clicked() {
-                    self.add(Content::Text { text: "نص جديد".into(), size: 72.0, color: white() });
+                    self.add(Content::Text {
+                        text: "نص جديد".into(), size: 72.0, color: white(), font: String::new()
+                    });
                 }
                 if ui.button("Rectangle").clicked() {
                     self.add(Content::Rect { width: 300.0, height: 180.0, color: "#ff4d6d".into(), radius: 16.0 });
@@ -314,8 +340,16 @@ impl App {
                     | number(ui, "Height", height, 1.0, 1.0..=8000.0)
                     | color_field(ui, "Colour", color)
             }
-            Content::Text { text, size, color } => {
-                ui.text_edit_multiline(text).changed()
+            Content::Text { text, size, color, font } => {
+                let mut picked = false;
+                let shown = if font.is_empty() { "Cairo" } else { font.as_str() }.to_string();
+                egui::ComboBox::from_label("Font").selected_text(shown).show_ui(ui, |ui| {
+                    for name in FONTS {
+                        picked |= ui.selectable_value(font, name.to_string(), name).changed();
+                    }
+                });
+                picked
+                    | ui.text_edit_multiline(text).changed()
                     | number(ui, "Size", size, 1.0, 1.0..=1000.0)
                     | color_field(ui, "Colour", color)
             }
@@ -377,6 +411,10 @@ impl App {
             });
         }
 
+        if !matches!(layer.content, Content::Audio { .. }) {
+            self.look_properties(ui, &layer);
+        }
+
         ui.separator();
         ui.heading("Transform");
         for prop in Prop::ALL {
@@ -399,6 +437,11 @@ impl App {
                         Effect::Blur { .. } => "Blur",
                         Effect::Tint { .. } => "Tint",
                         Effect::ChromaKey { .. } => "Green screen",
+                        Effect::Sepia { .. } => "Sepia",
+                        Effect::Hue { .. } => "Hue",
+                        Effect::Temperature { .. } => "Temperature",
+                        Effect::Vignette { .. } => "Vignette",
+                        Effect::Pixelate { .. } => "Pixelate",
                     });
                     if ui.small_button("remove").clicked() {
                         remove = Some(i);
@@ -415,6 +458,12 @@ impl App {
                     Effect::ChromaKey { color, tolerance } => {
                         color_field(ui, "Key colour", color) | ui.add(Slider::new(tolerance, 0.0..=1.0)).changed()
                     }
+                    Effect::Temperature { amount } => ui.add(Slider::new(amount, -1.0..=1.0)).changed(),
+                    Effect::Sepia { amount } | Effect::Vignette { amount } => {
+                        ui.add(Slider::new(amount, 0.0..=1.0)).changed()
+                    }
+                    Effect::Hue { degrees } => ui.add(Slider::new(degrees, -180.0..=180.0)).changed(),
+                    Effect::Pixelate { size } => ui.add(Slider::new(size, 1.0..=80.0)).changed(),
                     Effect::Invert => false,
                 };
             });
@@ -434,7 +483,42 @@ impl App {
                 ("Tint", Effect::Tint { color: "#ff4d6d".into(), amount: 0.5 }),
                 ("Green screen", Effect::ChromaKey { color: "#00ff00".into(), tolerance: 0.35 }),
             ];
-            for (label, effect) in choices {
+            let more = [
+                ("Sepia", Effect::Sepia { amount: 1.0 }),
+                ("Hue", Effect::Hue { degrees: 90.0 }),
+                ("Warm", Effect::Temperature { amount: 0.5 }),
+                ("Cool", Effect::Temperature { amount: -0.5 }),
+                ("Vignette", Effect::Vignette { amount: 0.6 }),
+                ("Pixelate", Effect::Pixelate { size: 16.0 }),
+            ];
+            let looks: [(&str, Vec<Effect>); 3] = [
+                (
+                    "Look: cinema",
+                    vec![
+                        Effect::Contrast { amount: 0.2 },
+                        Effect::Temperature { amount: -0.2 },
+                        Effect::Vignette { amount: 0.5 },
+                    ],
+                ),
+                (
+                    "Look: vintage",
+                    vec![
+                        Effect::Sepia { amount: 0.6 },
+                        Effect::Contrast { amount: -0.1 },
+                        Effect::Vignette { amount: 0.4 },
+                    ],
+                ),
+                ("Look: vivid", vec![Effect::Saturation { amount: 0.5 }, Effect::Contrast { amount: 0.15 }]),
+            ];
+            for (label, set) in looks {
+                if ui.button(label).clicked() {
+                    effects = set;
+                    changed = true;
+                    ui.close();
+                }
+            }
+            ui.separator();
+            for (label, effect) in choices.into_iter().chain(more) {
                 if ui.button(label).clicked() {
                     effects.push(effect);
                     changed = true;
@@ -453,6 +537,52 @@ impl App {
             }
             if ui.button("Delete").clicked() {
                 self.change(Command::RemoveLayer { id });
+            }
+        });
+    }
+
+    /// Transitions, outline, shadow and mask.
+    fn look_properties(&mut self, ui: &mut egui::Ui, layer: &Layer) {
+        let id = layer.id;
+        ui.separator();
+        ui.heading("Transitions");
+        let (mut enter, mut exit) = (layer.transition_in, layer.transition_out);
+        let moved = transition(ui, "In", &mut enter) | transition(ui, "Out", &mut exit);
+        if moved {
+            self.change(Command::SetTransitions { id, enter, exit });
+        }
+
+        ui.separator();
+        ui.collapsing("Outline and shadow", |ui| {
+            let mut s = layer.style.clone();
+            let changed = number(ui, "Outline", &mut s.outline, 0.2, 0.0..=100.0)
+                | color_field(ui, "Outline colour", &mut s.outline_color)
+                | number(ui, "Shadow x", &mut s.shadow_x, 0.5, -500.0..=500.0)
+                | number(ui, "Shadow y", &mut s.shadow_y, 0.5, -500.0..=500.0)
+                | number(ui, "Shadow blur", &mut s.shadow_blur, 0.5, 0.0..=100.0)
+                | color_field(ui, "Shadow colour", &mut s.shadow_color);
+            if changed {
+                self.change(Command::SetStyle { id, style: s });
+            }
+        });
+        ui.collapsing("Mask", |ui| {
+            let mut on = layer.mask.is_some();
+            let mut m = layer.mask.unwrap_or_default();
+            let mut changed = ui.checkbox(&mut on, "Use a mask").changed();
+            if on {
+                ui.horizontal(|ui| {
+                    changed |= ui.selectable_value(&mut m.shape, MaskShape::Rect, "Rectangle").changed();
+                    changed |= ui.selectable_value(&mut m.shape, MaskShape::Ellipse, "Ellipse").changed();
+                });
+                for (label, v) in [("x", &mut m.x), ("y", &mut m.y), ("width", &mut m.width), ("height", &mut m.height)]
+                {
+                    changed |= ui.add(Slider::new(v, 0.0..=1.5).text(label)).changed();
+                }
+                changed |= ui.add(Slider::new(&mut m.feather, 0.0..=200.0).text("feather")).changed();
+                changed |= ui.checkbox(&mut m.invert, "Invert").changed();
+            }
+            if changed {
+                self.change(Command::SetMask { id, mask: on.then_some(m) });
             }
         });
     }

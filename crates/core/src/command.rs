@@ -76,6 +76,22 @@ pub enum Command {
         fade_in: Option<f32>,
         fade_out: Option<f32>,
     },
+    /// Outline and shadow.
+    SetStyle {
+        id: u64,
+        style: Style,
+    },
+    /// Leave `mask` out to remove it.
+    SetMask {
+        id: u64,
+        mask: Option<Mask>,
+    },
+    /// Sets both ends; leave one out for no transition there.
+    SetTransitions {
+        id: u64,
+        enter: Option<Transition>,
+        exit: Option<Transition>,
+    },
     RemoveLayer {
         id: u64,
     },
@@ -128,7 +144,10 @@ fn check_content(c: &Content) -> Result<(), String> {
             }
             check_color(color)
         }
-        Content::Text { text, size, color } => {
+        Content::Text { text, size, color, font } => {
+            if font.len() > 100 {
+                return Err("font name is too long".into());
+            }
             if !(1.0..=1000.0).contains(size) || text.len() > 5000 {
                 return Err("text size must be 1 to 1000, and text at most 5000 bytes".into());
             }
@@ -202,6 +221,10 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         crop: Crop::default(),
         fade_in: 0.0,
         fade_out: 0.0,
+        style: Style::default(),
+        mask: None,
+        transition_in: None,
+        transition_out: None,
     });
     Ok(id)
 }
@@ -315,10 +338,10 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut second.content {
                 *offset += (t - second.start) * speed;
             }
-            (second.start, second.fade_in) = (t, 0.0);
+            (second.start, second.fade_in, second.transition_in) = (t, 0.0, None);
             let new_id = second.id;
             let first = &mut p.layers[i];
-            (first.end, first.fade_out) = (t, 0.0);
+            (first.end, first.fade_out, first.transition_out) = (t, 0.0, None);
             p.layers.insert(i + 1, second);
             return Ok(Some(new_id));
         }
@@ -352,6 +375,36 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             l.crop = crop.unwrap_or(l.crop);
             l.fade_in = fade_in.unwrap_or(l.fade_in);
             l.fade_out = fade_out.unwrap_or(l.fade_out);
+        }
+        Command::SetStyle { id, style } => {
+            let i = index_of(p, id)?;
+            check_color(&style.outline_color)?;
+            check_color(&style.shadow_color)?;
+            let s = &style;
+            if !(0.0..=100.0).contains(&s.outline)
+                || !(0.0..=100.0).contains(&s.shadow_blur)
+                || ![s.shadow_x, s.shadow_y].iter().all(|v| (-500.0..=500.0).contains(v))
+            {
+                return Err("outline and blur are 0 to 100, shadow offsets -500 to 500".into());
+            }
+            p.layers[i].style = style;
+        }
+        Command::SetMask { id, mask } => {
+            let i = index_of(p, id)?;
+            if let Some(m) = mask {
+                let all = [m.x, m.y, m.width, m.height, m.feather];
+                if !all.iter().all(|v| v.is_finite()) || m.width < 0.0 || m.height < 0.0 || m.feather < 0.0 {
+                    return Err("mask values must be numbers, sizes and feather not negative".into());
+                }
+            }
+            p.layers[i].mask = mask;
+        }
+        Command::SetTransitions { id, enter, exit } => {
+            let i = index_of(p, id)?;
+            if ![enter, exit].iter().flatten().all(|t| (0.05..=30.0).contains(&t.seconds)) {
+                return Err("a transition lasts 0.05 to 30 seconds".into());
+            }
+            (p.layers[i].transition_in, p.layers[i].transition_out) = (enter, exit);
         }
         Command::RemoveLayer { id } => {
             let i = index_of(p, id)?;

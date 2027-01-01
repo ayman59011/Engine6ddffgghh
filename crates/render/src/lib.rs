@@ -3,6 +3,7 @@ pub mod audio;
 mod effects;
 mod export;
 mod media;
+mod style;
 mod text;
 
 pub use export::export;
@@ -47,11 +48,23 @@ impl Renderer {
             else {
                 continue;
             };
+            if let Some(mask) = layer.mask {
+                style::mask(&mut source, &mask);
+            }
             source = effects::apply(source, &layer.effects);
+            source = style::decorate(source, &layer.style);
+            let enter = style::Motion::of(layer.transition_in, t - layer.start, &mut source, p);
+            let exit = style::Motion::of(layer.transition_out, layer.end - t, &mut source, p);
+            // Leaving, a slide carries on in the direction it is named after.
+            let (dx, dy) = (enter.dx - exit.dx, enter.dy - exit.dy);
+            let (scale, opacity) = (scale * enter.scale * exit.scale, opacity * enter.opacity * exit.opacity);
+            if scale.abs() < 1e-3 {
+                continue;
+            }
             let transform = Transform::from_translate(-(source.width() as f32) / 2.0, -(source.height() as f32) / 2.0)
                 .post_scale(scale, scale)
                 .post_rotate(layer.rotation.at(t))
-                .post_translate(layer.x.at(t), layer.y.at(t))
+                .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
                 .post_scale(zoom, zoom);
             let paint = PixmapPaint {
                 opacity,
@@ -78,7 +91,7 @@ impl Renderer {
             Content::Ellipse { width, height, color } => {
                 shape(*width, *height, color, |w, h| Rect::from_xywh(0.0, 0.0, w, h).and_then(PathBuilder::from_oval))
             }
-            Content::Text { text, size, color } => self.text.draw(text, *size, color),
+            Content::Text { text, size, color, font } => self.text.draw(text, *size, color, font),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path))?),
             Content::Video { path, .. } => {
                 let at = layer.source_time(t).unwrap_or(0.0);

@@ -35,7 +35,7 @@ fn shapes_effects_and_arabic_text_reach_the_canvas() {
     assert!(edge > 0 && edge < 255, "{edge}");
 
     let mut p = small();
-    add(&mut p, Content::Text { text: "مرحبا".into(), size: 30.0, color: "#ffffff".into() });
+    add(&mut p, Content::Text { text: "مرحبا".into(), size: 30.0, color: "#ffffff".into(), font: String::new() });
     let f = r.frame(&p, 0.0, 1.0).unwrap();
     assert!(f.pixels().iter().filter(|c| c.red() > 128).count() > 50);
 }
@@ -124,4 +124,65 @@ fn mix_follows_speed_fade_and_start_point() {
     let peaks = studio_render::audio::waveform(&d.join("a.wav")).unwrap();
     assert!((99..=101).contains(&peaks.len()) && peaks[50] > 0.05, "{}", peaks.len());
     export(&p, &d, &d.join("o.mp4"), 0.0, &mut |_| true).unwrap();
+}
+
+#[test]
+fn masks_outlines_shadows_and_transitions_draw() {
+    let mut p = small();
+    let id = add(&mut p, Content::Rect { width: 20.0, height: 20.0, color: "#ff0000".into(), radius: 0.0 });
+    let mut r = Renderer::new(".");
+    let style = Style {
+        outline: 4.0,
+        outline_color: "#00ff00".into(),
+        shadow_x: 12.0,
+        shadow_color: "#0000ff".into(),
+        ..Style::default()
+    };
+    apply(&mut p, Command::SetStyle { id, style }).unwrap();
+    let f = r.frame(&p, 0.5, 1.0).unwrap();
+    // The layer, its outline, then the shadow reaching further right; the centre has not moved.
+    assert_eq!((rgb(&f, 50, 30), rgb(&f, 38, 30), rgb(&f, 70, 30)), ([255, 0, 0], [0, 255, 0], [0, 0, 255]));
+
+    apply(&mut p, Command::SetStyle { id, style: Style::default() }).unwrap();
+    let mask = Mask { shape: MaskShape::Ellipse, width: 1.0, height: 1.0, ..Mask::default() };
+    apply(&mut p, Command::SetMask { id, mask: Some(mask) }).unwrap();
+    let f = r.frame(&p, 0.5, 1.0).unwrap();
+    assert_eq!((rgb(&f, 50, 30), rgb(&f, 41, 21)), ([255, 0, 0], [0, 0, 0]));
+
+    apply(&mut p, Command::SetMask { id, mask: None }).unwrap();
+    for kind in TransitionKind::ALL {
+        let t = Some(Transition { kind, seconds: 0.4 });
+        apply(&mut p, Command::SetTransitions { id, enter: t, exit: t }).unwrap();
+        // Absent at the very start, whole in the middle, and on its way out near the end.
+        assert_eq!(rgb(&r.frame(&p, 0.0, 1.0).unwrap(), 50, 30), [0, 0, 0], "{kind:?}");
+        assert_eq!(rgb(&r.frame(&p, 0.5, 1.0).unwrap(), 50, 30), [255, 0, 0], "{kind:?}");
+        assert_ne!(r.frame(&p, 0.9, 1.0).unwrap().data(), r.frame(&p, 0.5, 1.0).unwrap().data(), "{kind:?}");
+    }
+}
+
+#[test]
+fn every_font_and_effect_changes_the_picture() {
+    let mut r = Renderer::new(".");
+    let mut seen = Vec::new();
+    for font in FONTS {
+        let mut p = small();
+        let text = "مرحبا Abc".into();
+        add(&mut p, Content::Text { text, size: 20.0, color: "#ffffff".into(), font: font.into() });
+        let picture = r.frame(&p, 0.0, 1.0).unwrap().data().to_vec();
+        assert!(!seen.contains(&picture), "{font} fell back to another font");
+        seen.push(picture);
+    }
+    let mut p = small();
+    let id = add(&mut p, Content::Ellipse { width: 50.0, height: 50.0, color: "#3080d0".into() });
+    let plain = r.frame(&p, 0.0, 1.0).unwrap().data().to_vec();
+    for effect in [
+        Effect::Sepia { amount: 1.0 },
+        Effect::Hue { degrees: 90.0 },
+        Effect::Temperature { amount: 1.0 },
+        Effect::Vignette { amount: 1.0 },
+        Effect::Pixelate { size: 10.0 },
+    ] {
+        apply(&mut p, Command::SetEffects { id, effects: vec![effect.clone()] }).unwrap();
+        assert_ne!(r.frame(&p, 0.0, 1.0).unwrap().data(), plain, "{effect:?}");
+    }
 }

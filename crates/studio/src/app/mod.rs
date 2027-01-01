@@ -70,7 +70,12 @@ fn key(c: &Command) -> String {
     let kind = std::mem::discriminant(c);
     match c {
         Command::Set { id, prop, .. } | Command::Keyframe { id, prop, .. } => format!("{kind:?}{id}{prop:?}"),
-        Command::UpdateLayer { id, .. } | Command::SetEffects { id, .. } | Command::SetClip { id, .. } => {
+        Command::UpdateLayer { id, .. }
+        | Command::SetEffects { id, .. }
+        | Command::SetClip { id, .. }
+        | Command::SetStyle { id, .. }
+        | Command::SetMask { id, .. }
+        | Command::SetTransitions { id, .. } => {
             format!("{kind:?}{id}")
         }
         _ => format!("{kind:?}"),
@@ -150,6 +155,9 @@ impl App {
                         | Command::SetEffects { .. }
                         | Command::SetClip { .. }
                         | Command::SetCanvas { .. }
+                        | Command::SetStyle { .. }
+                        | Command::SetMask { .. }
+                        | Command::SetTransitions { .. }
                 );
                 match self.draft.iter_mut().find(|(old, _)| repeatable && *old == k) {
                     Some(slot) => slot.1 = command,

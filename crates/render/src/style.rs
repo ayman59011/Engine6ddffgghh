@@ -1,0 +1,153 @@
+//! Masks, outlines, shadows and transitions.
+use crate::effects;
+use studio_core::*;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
+
+/// Scales every channel of a premultiplied pixel, which changes only its opacity.
+fn dim(px: &mut [u8], k: f32) {
+    if k < 1.0 {
+        px.iter_mut().for_each(|c| *c = (*c as f32 * k.max(0.0)).round() as u8);
+    }
+}
+
+/// Calls `keep(x, y)` for each pixel centre and fades it by the result.
+fn shade(pix: &mut Pixmap, keep: impl Fn(f32, f32) -> f32) {
+    let w = pix.width() as usize;
+    for (i, px) in pix.data_mut().chunks_exact_mut(4).enumerate() {
+        dim(px, keep((i % w) as f32 + 0.5, (i / w) as f32 + 0.5));
+    }
+}
+
+pub fn mask(pix: &mut Pixmap, m: &Mask) {
+    let (w, h) = (pix.width() as f32, pix.height() as f32);
+    let (cx, cy) = (m.x * w, m.y * h);
+    let (rx, ry) = ((m.width * w / 2.0).max(0.01), (m.height * h / 2.0).max(0.01));
+    let soft = m.feather.max(1.0);
+    shade(pix, |x, y| {
+        let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
+        // Distance inside the edge, in pixels.
+        let inside = match m.shape {
+            MaskShape::Rect => (rx - dx).min(ry - dy),
+            MaskShape::Ellipse => (1.0 - ((dx / rx).powi(2) + (dy / ry).powi(2)).sqrt()) * rx.min(ry),
+        };
+        let k = (inside / soft + 0.5).clamp(0.0, 1.0);
+        if m.invert {
+            1.0 - k
+        } else {
+            k
+        }
+    });
+}
+
+/// Where a transition puts a layer at one moment.
+pub struct Motion {
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl Motion {
+    /// `since` is the time from the layer's start, or to its end.
+    pub fn of(t: Option<Transition>, since: f32, pix: &mut Pixmap, project: &Project) -> Self {
+        let mut m = Self { dx: 0.0, dy: 0.0, scale: 1.0, opacity: 1.0 };
+        let Some(t) = t else { return m };
+        let p = (since / t.seconds).clamp(0.0, 1.0);
+        if p >= 1.0 {
+            return m;
+        }
+        let p = p * p * (3.0 - 2.0 * p);
+        let (w, h) = (project.width as f32, project.height as f32);
+        let (pw, ph) = (pix.width() as f32, pix.height() as f32);
+        match t.kind {
+            TransitionKind::Fade => m.opacity = p,
+            TransitionKind::SlideLeft => m.dx = (1.0 - p) * w,
+            TransitionKind::SlideRight => m.dx = -(1.0 - p) * w,
+            TransitionKind::SlideUp => m.dy = (1.0 - p) * h,
+            TransitionKind::SlideDown => m.dy = -(1.0 - p) * h,
+            TransitionKind::Zoom => (m.scale, m.opacity) = (p, p),
+            TransitionKind::Wipe => shade(pix, |x, _| (p * pw - x + 0.5).clamp(0.0, 1.0)),
+            TransitionKind::Circle => {
+                let radius = p * pw.hypot(ph) / 2.0;
+                shade(pix, |x, y| (radius - (x - pw / 2.0).hypot(y - ph / 2.0) + 0.5).clamp(0.0, 1.0));
+            }
+        }
+        m
+    }
+}
+
+/// Adds the outline and shadow, growing the picture evenly so that its centre stays put.
+pub fn decorate(source: Pixmap, s: &Style) -> Pixmap {
+    let shadow = parse_color(&s.shadow_color).unwrap_or([0; 4]);
+    let has_shadow = shadow[3] > 0 && (s.shadow_x != 0.0 || s.shadow_y != 0.0 || s.shadow_blur > 0.0);
+    if s.outline <= 0.0 && !has_shadow {
+        return source;
+    }
+    let reach = if has_shadow { s.shadow_x.abs().max(s.shadow_y.abs()) + s.shadow_blur * 2.0 } else { 0.0 };
+    let pad = (s.outline + reach).ceil() as u32 + 1;
+    let (w, h) = (source.width() + pad * 2, source.height() + pad * 2);
+    let Some(mut body) = Pixmap::new(w, h) else { return source };
+    let paint = PixmapPaint::default();
+    body.draw_pixmap(pad as i32, pad as i32, source.as_ref(), &paint, Transform::identity(), None);
+    if s.outline > 0.0 {
+        let mut ring = outline(&body, s.outline, parse_color(&s.outline_color).unwrap_or([0, 0, 0, 255]));
+        ring.draw_pixmap(0, 0, body.as_ref(), &paint, Transform::identity(), None);
+        body = ring;
+    }
+    if !has_shadow {
+        return body;
+    }
+    let mut silhouette = body.clone();
+    tint(&mut silhouette, shadow);
+    // Blurring grows the picture; its centre does not move.
+    let silhouette = effects::apply(silhouette, &[Effect::Blur { radius: s.shadow_blur }]);
+    let Some(mut out) = Pixmap::new(w, h) else { return body };
+    let grown = (silhouette.width() - w) as f32 / 2.0;
+    let at = Transform::from_translate(s.shadow_x - grown, s.shadow_y - grown);
+    out.draw_pixmap(0, 0, silhouette.as_ref(), &paint, at, None);
+    out.draw_pixmap(0, 0, body.as_ref(), &paint, Transform::identity(), None);
+    out
+}
+
+/// Gives every pixel one colour, keeping its coverage.
+fn tint(pix: &mut Pixmap, [r, g, b, a]: [u8; 4]) {
+    for px in pix.data_mut().chunks_exact_mut(4) {
+        let alpha = px[3] as u32 * a as u32 / 255;
+        let mix = |c: u8| (c as u32 * alpha / 255) as u8;
+        px.copy_from_slice(&[mix(r), mix(g), mix(b), alpha as u8]);
+    }
+}
+
+/// A silhouette grown by `radius`, found with a two-pass distance transform.
+fn outline(pix: &Pixmap, radius: f32, color: [u8; 4]) -> Pixmap {
+    let (w, h) = (pix.width() as usize, pix.height() as usize);
+    let mut d: Vec<f32> =
+        pix.data().chunks_exact(4).map(|p| if p[3] == 0 { f32::MAX } else { 1.0 - p[3] as f32 / 255.0 }).collect();
+    let diagonal = std::f32::consts::SQRT_2;
+    let mut relax = |x: usize, y: usize, dir: isize| {
+        let i = y * w + x;
+        for (ox, oy, cost) in [(-1, 0, 1.0), (0, -1, 1.0), (-1, -1, diagonal), (1, -1, diagonal)] {
+            let (nx, ny) = (x as isize + ox * dir, y as isize + oy * dir);
+            if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                d[i] = d[i].min(d[ny as usize * w + nx as usize] + cost);
+            }
+        }
+    };
+    for y in 0..h {
+        for x in 0..w {
+            relax(x, y, 1);
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            relax(x, y, -1);
+        }
+    }
+    let mut out = pix.clone();
+    let [r, g, b, a] = color;
+    for (px, d) in out.data_mut().chunks_exact_mut(4).zip(d) {
+        let alpha = (radius - d + 1.0).clamp(0.0, 1.0) * a as f32 / 255.0;
+        px.copy_from_slice(&[r, g, b, 255].map(|c| (c as f32 * alpha).round() as u8));
+    }
+    out
+}

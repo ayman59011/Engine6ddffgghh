@@ -2,9 +2,15 @@ use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Sw
 use studio_core::parse_color;
 use tiny_skia::{Pixmap, PremultipliedColorU8};
 
-/// Cairo covers Arabic and Latin, so text looks the same on every computer.
-/// System fonts are still used for other scripts.
-pub const FONT: &[u8] = include_bytes!("../../../assets/Cairo.ttf");
+/// Arabic and Latin fonts built in, so text looks the same on every computer.
+/// System fonts can be named too.
+const BUILT_IN: [&[u8]; 5] = [
+    include_bytes!("../../../assets/Cairo.ttf"),
+    include_bytes!("../../../assets/Tajawal-Regular.ttf"),
+    include_bytes!("../../../assets/Amiri-Regular.ttf"),
+    include_bytes!("../../../assets/Lalezar-Regular.ttf"),
+    include_bytes!("../../../assets/ReemKufi.ttf"),
+];
 
 pub struct Text {
     fonts: FontSystem,
@@ -14,15 +20,18 @@ pub struct Text {
 impl Text {
     pub fn new() -> Self {
         let mut fonts = FontSystem::new();
-        fonts.db_mut().load_font_data(FONT.to_vec());
+        for font in BUILT_IN {
+            fonts.db_mut().load_font_data(font.to_vec());
+        }
         Self { fonts, cache: SwashCache::new() }
     }
 
-    pub fn draw(&mut self, text: &str, size: f32, color: &str) -> Option<Pixmap> {
+    pub fn draw(&mut self, text: &str, size: f32, color: &str, font: &str) -> Option<Pixmap> {
         let [r, g, b, a] = parse_color(color)?;
-        let line = size * 1.5;
+        // Amiri's marks need the most room.
+        let line = size * 1.7;
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line));
-        let attrs = Attrs::new().family(Family::Name("Cairo"));
+        let attrs = Attrs::new().family(Family::Name(if font.is_empty() { "Cairo" } else { font }));
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         let width = buffer.layout_runs().map(|r| r.line_w).fold(1.0, f32::max).ceil();

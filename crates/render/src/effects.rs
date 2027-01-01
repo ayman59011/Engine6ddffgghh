@@ -8,6 +8,7 @@ pub fn apply(mut pix: Pixmap, effects: &[Effect]) -> Pixmap {
     for e in effects {
         match e {
             Effect::Blur { radius } => pix = blur(pix, radius.clamp(0.0, MAX_BLUR)),
+            Effect::Pixelate { size } => pixelate(&mut pix, size.clamp(1.0, 500.0) as usize),
             _ => colour(&mut pix, e),
         }
     }
@@ -22,7 +23,8 @@ fn colour(pix: &mut Pixmap, effect: &Effect) {
         }
         _ => [0.0; 4],
     };
-    pix.data_mut().par_chunks_exact_mut(4).for_each(|px| {
+    let (w, h) = (pix.width() as usize, pix.height() as f32);
+    pix.data_mut().par_chunks_exact_mut(4).enumerate().for_each(|(i, px)| {
         let mut alpha = px[3] as f32 / 255.0;
         if alpha == 0.0 {
             return;
@@ -45,13 +47,49 @@ fn colour(pix: &mut Pixmap, effect: &Effect) {
                 // A short ramp past the tolerance keeps edges smooth.
                 alpha *= ((d - tolerance) / 0.08).clamp(0.0, 1.0);
             }
-            Effect::Blur { .. } => {}
+            Effect::Sepia { amount } => {
+                let grey = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                let brown = [grey * 1.2, grey, grey * 0.8];
+                let k = amount.clamp(0.0, 1.0);
+                c = [0, 1, 2].map(|i| c[i] + (brown[i] - c[i]) * k);
+            }
+            Effect::Hue { degrees } => {
+                // Rotation about the grey axis.
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let mean = (c[0] + c[1] + c[2]) / 3.0;
+                let turn = sin / 3f32.sqrt();
+                c = [0, 1, 2].map(|i| {
+                    let (next, last) = (c[(i + 1) % 3], c[(i + 2) % 3]);
+                    mean + (c[i] - mean) * cos + (last - next) * turn
+                });
+            }
+            Effect::Temperature { amount } => {
+                c[0] += amount * 0.2;
+                c[2] -= amount * 0.2;
+            }
+            Effect::Vignette { amount } => {
+                let (x, y) = ((i % w) as f32 / w as f32 - 0.5, (i / w) as f32 / h - 0.5);
+                let edge = ((x * x + y * y) * 2.0).clamp(0.0, 1.0);
+                c = c.map(|v| v * (1.0 - amount.clamp(0.0, 1.0) * edge));
+            }
+            Effect::Blur { .. } | Effect::Pixelate { .. } => {}
         }
         for i in 0..3 {
             px[i] = (c[i].clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
         }
         px[3] = (alpha * 255.0).round() as u8;
     });
+}
+
+/// Each block takes the colour of its middle pixel.
+fn pixelate(pix: &mut Pixmap, block: usize) {
+    let (w, h) = (pix.width() as usize, pix.height() as usize);
+    let source = pix.data().to_vec();
+    for (i, px) in pix.data_mut().chunks_exact_mut(4).enumerate() {
+        let middle = |v: usize, max: usize| (v / block * block + block / 2).min(max - 1);
+        let at = (middle(i / w, h) * w + middle(i % w, w)) * 4;
+        px.copy_from_slice(&source[at..at + 4]);
+    }
 }
 
 /// Three box blurs, close to a Gaussian. The picture grows so the edges can spread.

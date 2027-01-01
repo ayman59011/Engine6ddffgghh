@@ -72,6 +72,105 @@ pub struct Layer {
     pub fade_in: f32,
     #[serde(default)]
     pub fade_out: f32,
+    #[serde(default)]
+    pub style: Style,
+    #[serde(default)]
+    pub mask: Option<Mask>,
+    #[serde(default)]
+    pub transition_in: Option<Transition>,
+    #[serde(default)]
+    pub transition_out: Option<Transition>,
+}
+
+/// Outline and drop shadow, in pixels of the layer. Zero sizes draw nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Style {
+    pub outline: f32,
+    pub outline_color: String,
+    pub shadow_x: f32,
+    pub shadow_y: f32,
+    pub shadow_blur: f32,
+    /// A shadow is drawn when this has some opacity and the offset or blur is not zero.
+    pub shadow_color: String,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            outline: 0.0,
+            outline_color: "#000000".into(),
+            shadow_x: 0.0,
+            shadow_y: 0.0,
+            shadow_blur: 0.0,
+            shadow_color: "#000000aa".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskShape {
+    #[default]
+    Rect,
+    Ellipse,
+}
+
+/// Shows only part of a layer. Position and size are fractions of the layer.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Mask {
+    pub shape: MaskShape,
+    /// Centre.
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Soft edge in pixels.
+    pub feather: f32,
+    pub invert: bool,
+}
+
+impl Default for Mask {
+    fn default() -> Self {
+        Self { shape: MaskShape::Rect, x: 0.5, y: 0.5, width: 0.8, height: 0.8, feather: 0.0, invert: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    Fade,
+    /// The layer travels leftwards into place, or leftwards away.
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    Zoom,
+    /// Revealed from the left edge.
+    Wipe,
+    /// Revealed by a growing circle.
+    Circle,
+}
+
+impl TransitionKind {
+    pub const ALL: [TransitionKind; 8] = [
+        Self::Fade,
+        Self::SlideLeft,
+        Self::SlideRight,
+        Self::SlideUp,
+        Self::SlideDown,
+        Self::Zoom,
+        Self::Wipe,
+        Self::Circle,
+    ];
+}
+
+/// How a layer appears or leaves. Overlap two clips to change from one to the other.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    pub seconds: f32,
 }
 
 /// Part cut from each side, as a fraction of the width or height.
@@ -142,6 +241,9 @@ pub enum Content {
         text: String,
         size: f32,
         color: String,
+        /// A font family. Empty means Cairo. See the project's `fonts` list.
+        #[serde(default)]
+        font: String,
     },
     Image {
         path: String,
@@ -205,6 +307,26 @@ pub enum Effect {
     ChromaKey {
         color: String,
         tolerance: f32,
+    },
+    /// 0 to 1.
+    Sepia {
+        amount: f32,
+    },
+    /// Turns the colours around the colour wheel.
+    Hue {
+        degrees: f32,
+    },
+    /// -1 (cool) to 1 (warm).
+    Temperature {
+        amount: f32,
+    },
+    /// Darkens the corners, 0 to 1.
+    Vignette {
+        amount: f32,
+    },
+    /// Block size in pixels.
+    Pixelate {
+        size: f32,
     },
 }
 
@@ -292,3 +414,6 @@ impl Track {
         self.keys.insert(i, key);
     }
 }
+
+/// Fonts that come with the program, all with Arabic and Latin letters.
+pub const FONTS: [&str; 5] = ["Cairo", "Tajawal", "Amiri", "Lalezar", "Reem Kufi"];

@@ -9,7 +9,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
-use studio_core::{Command, Store, TEMPLATES};
+use studio_core::{Command, Store, FONTS, TEMPLATES};
 use studio_render::Renderer;
 
 const INSTRUCTIONS: &str = "Motion Studio edits videos and pictures made of layers on a timeline. \
@@ -17,6 +17,7 @@ Call get_project first. Change it with edit, which applies a list of commands as
 the user sees the change in the window at once. x and y are the centre of a layer in canvas pixels, \
 times are in seconds, colours are #rrggbb or #rrggbbaa. Animate with keyframe commands. \
 Cut a clip with split, then remove_layer the part you do not want. set_clip sets speed, crop and fades. \
+set_transitions, set_style (outline, shadow), set_mask and set_effects shape how a layer looks. \
 Check your work with preview at a few times before export. Arabic text is supported.";
 
 #[derive(Deserialize, JsonSchema)]
@@ -80,7 +81,7 @@ impl Server {
     fn describe(&self) -> Result<Vec<ContentBlock>, String> {
         let store = self.store()?;
         let templates: Vec<_> = TEMPLATES.iter().map(|(n, d)| json!({ "name": n, "use": d })).collect();
-        text(json!({ "file": store.path, "project": store.load()?, "templates": templates }))
+        text(json!({ "file": store.path, "project": store.load()?, "templates": templates, "fonts": FONTS }))
     }
 
     #[tool(description = "The open project: canvas, layers, keyframes, effects, and the ready templates.")]

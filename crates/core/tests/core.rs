@@ -10,7 +10,7 @@ fn store(name: &str) -> Store {
 fn text(t: &str) -> Command {
     Command::AddLayer {
         layer: LayerSpec {
-            content: Content::Text { text: t.into(), size: 40.0, color: "#ffffff".into() },
+            content: Content::Text { text: t.into(), size: 40.0, color: "#ffffff".into(), font: String::new() },
             name: None,
             start: None,
             end: None,
