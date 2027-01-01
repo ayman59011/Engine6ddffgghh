@@ -574,6 +574,9 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 if let Effect::Tint { color, .. } | Effect::ChromaKey { color, .. } = e {
                     check_color(color)?;
                 }
+                if let Effect::Curves { all, red, green, blue } = e {
+                    [all, red, green, blue].into_iter().try_for_each(|c| curve::check(c))?;
+                }
             }
             p.layers[i].effects = effects;
         }

@@ -194,6 +194,27 @@ fn every_font_and_effect_changes_the_picture() {
 }
 
 #[test]
+fn curves_change_only_their_own_colour() {
+    let mut r = Renderer::new(".");
+    let mut p = small();
+    let id = add(&mut p, Content::Ellipse { width: 50.0, height: 50.0, color: "#4080c0a0".into() });
+    let plain = r.frame(&p, 0.0, 1.0).unwrap();
+    let mut with = |all: Curve, red: Curve| {
+        let effects = vec![Effect::Curves { all, red, green: vec![], blue: vec![] }];
+        apply(&mut p, Command::SetEffects { id, effects }).map(|_| r.frame(&p, 0.0, 1.0).unwrap())
+    };
+    let straight = vec![[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]];
+    assert_eq!(with(straight.clone(), straight).unwrap().data(), plain.data());
+    let f = with(vec![], vec![[0.0, 0.5], [1.0, 1.0]]).unwrap();
+    let (new, old) = (rgb(&f, 50, 30), rgb(&plain, 50, 30));
+    assert!(new[0] > old[0] + 40 && new[1..] == old[1..], "{new:?} {old:?}");
+    // Upside down for all of them.
+    let f = with(vec![[0.0, 1.0], [1.0, 0.0]], vec![]).unwrap();
+    assert!(rgb(&f, 50, 30)[0] > old[0] && rgb(&f, 50, 30)[2] < old[2]);
+    assert!(with(vec![[0.0, 0.0]], vec![]).is_err());
+}
+
+#[test]
 fn shapes_gradients_flips_motion_and_drawings() {
     let mut r = Renderer::new(".");
     for kind in ShapeKind::ALL {

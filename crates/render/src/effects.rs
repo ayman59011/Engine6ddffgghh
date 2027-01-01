@@ -1,7 +1,7 @@
 use crate::lut::Lut;
 use rayon::prelude::*;
 use std::rc::Rc;
-use studio_core::{parse_color, Effect};
+use studio_core::{curve, parse_color, Effect};
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 const MAX_BLUR: f32 = 200.0;
@@ -25,10 +25,33 @@ pub fn apply(mut pix: Pixmap, effects: &[Effect], luts: &[Rc<Lut>], density: f32
                     lut.apply(&mut pix, *amount);
                 }
             }
+            Effect::Curves { all, red, green, blue } => {
+                let table = |own: &[[f32; 2]]| -> [f32; 256] {
+                    std::array::from_fn(|i| curve::at(own, curve::at(all, i as f32 / 255.0)).clamp(0.0, 1.0))
+                };
+                curves(&mut pix, &[table(red), table(green), table(blue)]);
+            }
             _ => colour(&mut pix, e),
         }
     }
     pix
+}
+
+/// Looks up each colour in its own table.
+fn curves(pix: &mut Pixmap, tables: &[[f32; 256]; 3]) {
+    pix.data_mut().par_chunks_exact_mut(4).for_each(|px| {
+        let alpha = px[3] as f32;
+        if alpha == 0.0 {
+            return;
+        }
+        for (c, table) in px.iter_mut().zip(tables) {
+            // See-through pixels hold fractions of a step, so the place is between two entries.
+            let at = (*c as f32 * 255.0 / alpha).min(255.0);
+            let i = (at as usize).min(254);
+            let v = table[i] + (table[i + 1] - table[i]) * (at - i as f32);
+            *c = (v * alpha).round() as u8;
+        }
+    });
 }
 
 /// Changes the colour of each pixel, working on unmultiplied values.

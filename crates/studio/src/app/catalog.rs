@@ -8,6 +8,15 @@ pub fn effects() -> Vec<(Effect, &'static str)> {
         (Effect::Contrast { amount: 0.25 }, t("تباين", "Contrast")),
         (Effect::Saturation { amount: 0.4 }, t("تشبّع", "Saturation")),
         (Effect::Levels { shadows: 0.2, midtones: 0.1, highlights: 0.0 }, t("مستويات", "Levels")),
+        (
+            Effect::Curves {
+                all: vec![[0.0, 0.0], [0.25, 0.18], [0.75, 0.84], [1.0, 1.0]],
+                red: Vec::new(),
+                green: Vec::new(),
+                blue: Vec::new(),
+            },
+            t("منحنيات الألوان", "Colour curves"),
+        ),
         (Effect::Temperature { amount: 0.5 }, t("حرارة اللون", "Temperature")),
         (Effect::Hue { degrees: 90.0 }, t("تدوير الألوان", "Hue")),
         (Effect::Tint { color: "#ff4d6d".into(), amount: 0.5 }, t("صبغة", "Tint")),
@@ -48,7 +57,8 @@ pub fn knobs(e: &mut Effect) -> Vec<Knob<'_>> {
         | Effect::Grain { amount: a }
         | Effect::Tint { amount: a, .. } => vec![(amount, a, 0.0, 1.0, 0.5)],
         Effect::Lut { amount: a, .. } => vec![(amount, a, 0.0, 1.0, 1.0)],
-        Effect::Invert => vec![],
+        // Curves have a graph of their own.
+        Effect::Invert | Effect::Curves { .. } => vec![],
         Effect::Blur { radius } => vec![(t("القوة", "Radius"), radius, 0.0, 200.0, 12.0)],
         Effect::ChromaKey { tolerance, .. } => vec![(t("التسامح", "Tolerance"), tolerance, 0.0, 1.0, 0.35)],
         Effect::Hue { degrees } => vec![(t("الزاوية", "Angle"), degrees, -180.0, 180.0, 0.0)],

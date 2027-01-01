@@ -842,6 +842,9 @@ impl App {
                 if let Effect::Lut { path, .. } = e {
                     hint(ui, &std::path::Path::new(path).file_name().unwrap_or_default().to_string_lossy());
                 }
+                if let Effect::Curves { all, red, green, blue } = e {
+                    changed |= ui.push_id(("curves", i), |ui| colour_curves(ui, [all, red, green, blue])).inner;
+                }
                 ui.push_id(i, |ui| {
                     for (name, value, lo, hi, usual) in catalog::knobs(e) {
                         changed |= number(ui, name, value, lo..=hi, usual, "");
@@ -940,6 +943,78 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
         _ => (icons::SHAPES, rgb(112, 78, 160)),
     }
+}
+
+/// Curves for all colours and for each one, shown one at a time.
+fn colour_curves(ui: &mut Ui, curves: [&mut Curve; 4]) -> bool {
+    let id = ui.scope_id().with("which");
+    let mut which: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
+    let names = [(0, t("الكل", "All")), (1, t("أحمر", "Red")), (2, t("أخضر", "Green")), (3, t("أزرق", "Blue"))];
+    if segmented(ui, &mut which, &names) {
+        ui.data_mut(|d| d.insert_temp(id, which));
+    }
+    let own = curves.into_iter().nth(which);
+    let Some(own) = own else { return false };
+    let mut points = if own.is_empty() { vec![[0.0, 0.0], [1.0, 1.0]] } else { own.clone() };
+    let last = points.len() - 1;
+    let (response, moved) = graph(ui, 150.0, &points, |x| curve::at(own, x), &[0.25, 0.5, 0.75], false);
+    let mut changed = false;
+    let fresh = id.with("fresh");
+    if let Some((i, [x, y])) = moved {
+        // A point stays between its neighbours; the ends can move along their sides too.
+        let low = if i > 0 { points[i - 1][0] + curve::GAP } else { 0.0 };
+        let high = if i < last { points[i + 1][0] - curve::GAP } else { 1.0 };
+        points[i] = [x.clamp(low, high.max(low)), y];
+        changed = true;
+    } else if let Some(p) = response.interact_pointer_pos().filter(|_| response.clicked()) {
+        let inner = response.rect.shrink(9.0);
+        let x = ((p.x - inner.min.x) / inner.width()).clamp(0.0, 1.0);
+        let y = ((inner.max.y - p.y) / inner.height()).clamp(0.0, 1.0);
+        let far = |q: &[f32; 2]| ((q[0] - x) * inner.width()).hypot((q[1] - y) * inner.height());
+        let now = ui.input(|i| i.time);
+        match points.iter().position(|q| far(q) < 16.0) {
+            // The second click of a double click that has just added the point leaves it there.
+            Some(i) if response.double_clicked() => {
+                let added: f64 = ui.data(|d| d.get_temp(fresh)).unwrap_or(0.0);
+                if i > 0 && i < last && now - added > 0.6 {
+                    points.remove(i);
+                    changed = true;
+                }
+            }
+            Some(_) => {}
+            None if points.len() < curve::MOST && points.iter().all(|q| (q[0] - x).abs() > curve::GAP) => {
+                let i = points.partition_point(|q| q[0] < x);
+                points.insert(i, [x, y]);
+                ui.data_mut(|d| d.insert_temp(fresh, now));
+                changed = true;
+            }
+            None => {}
+        }
+    }
+    tip(
+        response,
+        Tip(
+            t("منحنى اللون", "Colour curve"),
+            t(
+                "اليسار للمناطق الداكنة واليمين للفاتحة، والأعلى أفتح. انقر لإضافة نقطة واسحبها، وانقر مرتين على نقطة لحذفها",
+                "Dark parts are on the left, bright ones on the right; higher is brighter. Click to add a point and drag it, double-click a point to remove it",
+            ),
+            "",
+        ),
+    );
+    let about = Tip(t("مستقيم", "Straight"), t("يعيد هذا المنحنى كما كان", "This curve changes nothing again"), "");
+    let width = ui.available_width();
+    let reset = ui.add_enabled_ui(!own.is_empty(), |ui| {
+        button(ui, Some(icons::RESET), t("أعده مستقيمًا", "Make it straight"), false, width, about).clicked()
+    });
+    if reset.inner {
+        own.clear();
+        return true;
+    }
+    if changed {
+        *own = points;
+    }
+    changed
 }
 
 /// The movement between two keyframes as a curve with two handles.

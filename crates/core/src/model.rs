@@ -1,3 +1,4 @@
+use crate::curve::Curve;
 use crate::pace::{self, Pace};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -646,6 +647,18 @@ pub enum Effect {
         shadows: f32,
         midtones: f32,
         highlights: f32,
+    },
+    /// Curves for all colours together and then for each. Points are [from, to], 0 to 1, such as
+    /// [[0, 0], [0.5, 0.7], [1, 1]] to lift the middle. Leave a curve out to change nothing.
+    Curves {
+        #[serde(default)]
+        all: Curve,
+        #[serde(default)]
+        red: Curve,
+        #[serde(default)]
+        green: Curve,
+        #[serde(default)]
+        blue: Curve,
     },
     /// Colours from a 3D `.cube` file, amount 0 to 1.
     Lut {
