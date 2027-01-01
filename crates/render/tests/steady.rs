@@ -48,5 +48,8 @@ fn shake_goes_and_the_time_stays() {
     let stopped = d.join("stopped.mp4");
     assert_eq!(steady::steady(&shaky, 0.0, 4.0, 10, &stopped, &mut |_| false).unwrap_err(), "cancelled");
     assert!(!stopped.exists());
+    // Also once the new file is being written.
+    assert_eq!(steady::steady(&shaky, 0.0, 4.0, 10, &stopped, &mut |p| p < 0.55).unwrap_err(), "cancelled");
+    assert!(!stopped.exists() && !stopped.with_extension("part.mp4").exists());
     std::fs::remove_dir_all(d).unwrap();
 }

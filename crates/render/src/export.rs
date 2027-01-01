@@ -68,7 +68,7 @@ pub fn export(
     }
     .and_then(|_| std::fs::rename(&part, out).map_err(|e| e.to_string()));
     if result.is_err() {
-        let _ = std::fs::remove_file(&part);
+        media::discard(&part);
     }
     result
 }

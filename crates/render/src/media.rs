@@ -23,6 +23,18 @@ pub fn tool(name: &str) -> Command {
     command
 }
 
+/// Deletes an unfinished file. Windows can hold it for a moment after ffmpeg was stopped.
+pub(crate) fn discard(file: &Path) {
+    for _ in 0..40 {
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => return,
+        }
+    }
+}
+
 /// Where winget puts ffmpeg. A program that is already running does not see the new PATH.
 #[cfg(windows)]
 fn winget(file: &str) -> Option<PathBuf> {

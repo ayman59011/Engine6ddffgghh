@@ -56,7 +56,7 @@ pub fn steady(
         follow(pass(&fix, &output), to - from, &mut |p| tell(0.5 + p * 0.5))?;
         std::fs::rename(&part, &out).map_err(text)
     })();
-    let _ = std::fs::remove_file(&part);
+    media::discard(&part);
     let _ = std::fs::remove_dir_all(&folder);
     result
 }

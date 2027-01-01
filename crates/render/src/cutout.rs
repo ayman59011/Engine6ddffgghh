@@ -170,11 +170,12 @@ pub fn video(file: &Path, from: f32, to: f32, out: &Path, tell: &mut dyn FnMut(f
             _ => Err("ffmpeg could not write the cut-out".into()),
         },
         Err(e) => {
-            stop(&mut writer);
+            // Its input has ended, so it stops by itself.
+            let _ = writer.wait();
             Err(e)
         }
     };
-    let _ = std::fs::remove_file(&part);
+    media::discard(&part);
     result
 }
 
