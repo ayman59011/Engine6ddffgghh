@@ -180,30 +180,29 @@ impl App {
         title(ui, t("المشروع", "Project"));
         hint(ui, t("حدد مقطعًا لترى خصائصه هنا", "Select a clip to see its settings here"));
         ui.add_space(6.0);
-        label(ui, t("المقاس", "Size"), 13.0, WEAK);
-        let sizes = catalog::sizes();
-        let now = (self.project.width, self.project.height);
-        let mut pick = None;
-        grid(ui, sizes.len(), 130.0, 44.0, |ui, i, rect, response| {
-            let (w, h, name, _) = sizes[i];
-            let on = (w, h) == now;
-            let fill = if on {
-                ACCENT_SOFT
-            } else if response.hovered() {
-                HOVER
-            } else {
-                RAISED
-            };
-            ui.painter().rect_filled(rect, RADIUS, fill);
-            let (top, below) = rect.shrink(4.0).split_top_bottom_at_fraction(0.55);
-            write(ui.painter(), top, name, 13.0, if on { ACCENT } else { TEXT }, Side::Center);
-            write(ui.painter(), below, &format!("{w}×{h}"), 11.0, WEAK, Side::Center);
-            let about =
-                Tip(name, t("يغيّر المقاس ويضبط كل الطبقات عليه", "Changes the size and refits every layer"), "");
-            if tip(response, about).clicked() && !on {
-                pick = Some((w, h));
+        if !self.project.pages.is_empty() {
+            let id = self.project.page;
+            label(ui, t("اسم الصفحة", "Page name"), 13.0, WEAK);
+            let mut name = self.project.page_name.clone();
+            let usual = super::pages::name_of(&self.project, id);
+            let options = super::edit::Options { hint: &usual, size: 13.0, ..Default::default() };
+            if self.fields.show(ui, Id::unique(("page name", id)), &mut name, options).changed {
+                self.change(Command::RenamePage { id, name });
             }
-        });
+            ui.add_space(6.0);
+        }
+        label(ui, t("المقاس", "Size"), 13.0, WEAK);
+        let now = (self.project.width, self.project.height);
+        let (video, designs) = (catalog::sizes(), catalog::designs());
+        let paper = t("مقاسات التصميم والطباعة", "Design and print sizes");
+        // Those for what is being made come first.
+        let (first, name, rest): (&[_], _, &[_]) = if self.project.design {
+            (&designs, t("مقاسات الفيديو", "Video sizes"), &video)
+        } else {
+            (&video, paper, &designs)
+        };
+        let mut pick = size_grid(ui, first, now);
+        section(ui, name, false, |ui| pick = pick.or(size_grid(ui, rest, now)));
         if let Some((width, height)) = pick {
             self.change(Command::Resize { width, height });
         }
@@ -1266,6 +1265,31 @@ fn ease_graph(ui: &mut Ui, ease: &mut Ease) -> bool {
     (handles[i * 2], handles[i * 2 + 1]) = (x, (y * 2.0 - 0.5).clamp(-0.5, 1.5));
     *ease = Ease::Curve(handles);
     true
+}
+
+/// Canvas sizes, with the present one marked. Returns another one that was clicked.
+fn size_grid(ui: &mut Ui, sizes: &[(u32, u32, &'static str, &str)], now: (u32, u32)) -> Option<(u32, u32)> {
+    let mut pick = None;
+    grid(ui, sizes.len(), 130.0, 44.0, |ui, i, rect, response| {
+        let (w, h, name, _) = sizes[i];
+        let on = (w, h) == now;
+        let fill = if on {
+            ACCENT_SOFT
+        } else if response.hovered() {
+            HOVER
+        } else {
+            RAISED
+        };
+        ui.painter().rect_filled(rect, RADIUS, fill);
+        let (top, below) = rect.shrink(4.0).split_top_bottom_at_fraction(0.55);
+        write(ui.painter(), top, name, 13.0, if on { ACCENT } else { TEXT }, Side::Center);
+        write(ui.painter(), below, &format!("{w}×{h}"), 11.0, WEAK, Side::Center);
+        let about = Tip(name, t("يغيّر المقاس ويضبط كل الطبقات عليه", "Changes the size and refits every layer"), "");
+        if tip(response, about).clicked() && !on {
+            pick = Some((w, h));
+        }
+    });
+    pick
 }
 
 #[cfg(test)]

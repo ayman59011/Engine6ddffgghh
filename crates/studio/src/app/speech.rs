@@ -20,8 +20,9 @@ struct Work {
 struct Job {
     work: Arc<Mutex<Work>>,
     stop: Arc<AtomicBool>,
-    /// The project it was started for.
+    /// The project and the page it was started for.
     of: PathBuf,
+    page: u64,
 }
 
 #[derive(Default)]
@@ -159,7 +160,8 @@ impl App {
 
     fn listen(&mut self, model: usize, wish: Wish, ctx: egui::Context) {
         let (work, stop) = (Arc::new(Mutex::new(Work::default())), Arc::new(AtomicBool::new(false)));
-        self.speech.job = Some(Job { work: work.clone(), stop: stop.clone(), of: self.store.path.clone() });
+        self.speech.job =
+            Some(Job { work: work.clone(), stop: stop.clone(), of: self.store.path.clone(), page: self.project.page });
         let (project, store) = (self.project.clone(), self.store.clone());
         std::thread::spawn(move || {
             let model = &MODELS[model];
@@ -193,13 +195,17 @@ impl App {
     pub(super) fn follow_speech(&mut self) {
         let Some(job) = &self.speech.job else { return };
         let Some(done) = lock(&job.work).done.take() else { return };
-        let same = job.of == self.store.path;
+        let page = job.page;
+        let same = job.of == self.store.path && self.project.page_ids().contains(&page);
         self.speech.job = None;
         match done {
             Ok(_) if !same => {
                 self.note(t("تغيّر المشروع، فلم تُضف الترجمة", "The project changed, so no subtitles were added"))
             }
-            Ok(captions) => self.add_captions(captions),
+            Ok(captions) => {
+                self.open_page(page);
+                self.add_captions(captions)
+            }
             Err(e) if e == "cancelled" => self.toast(Kind::Note, t("أُلغيت الترجمة", "Subtitles cancelled"), None),
             Err(e) => {
                 crate::report::log(&e);

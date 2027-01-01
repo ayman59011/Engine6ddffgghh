@@ -413,3 +413,121 @@ fn another_version_of_a_picture_keeps_what_was_done_to_it() {
     let id = apply(&mut p, text).unwrap().unwrap();
     assert!(apply(&mut p, Command::Relink { id, path: "b.png".into(), skipped: 0.0 }).is_err());
 }
+
+#[test]
+fn pages_keep_their_own_things_while_others_are_open() {
+    // A project from before there were pages.
+    let old = serde_json::json!({
+        "name": "a", "width": 1240, "height": 1754, "fps": 30, "duration": 5.0, "background": "#ffffff",
+        "layers": [], "next_id": 1,
+    });
+    let mut p: Project = serde_json::from_value(old).unwrap();
+    assert_eq!(p.page_ids(), [0]);
+    let text = |p: &mut Project, s: &str| {
+        let content = Content::Text { text: s.into(), size: 50.0, color: "#000000".into(), font: String::new() };
+        apply(p, Command::AddLayer { layer: LayerSpec { content, ..Default::default() } }).unwrap().unwrap()
+    };
+    let (a, b) = (text(&mut p, "one"), text(&mut p, "two"));
+    apply(&mut p, Command::Group { ids: vec![a, b], on: true }).unwrap();
+    let first = p.clone();
+
+    let second = apply(&mut p, Command::AddPage { name: Some("in".into()) }).unwrap().unwrap();
+    assert!(p.layers.is_empty() && p.page == second && (p.width, p.height) == (1240, 1754));
+    apply(&mut p, Command::Resize { width: 600, height: 400 }).unwrap();
+    let c = text(&mut p, "three");
+    assert!(apply(&mut p, Command::RemoveLayer { id: a }).unwrap_err().contains("page 0"));
+    assert_eq!((p.page_of(a), p.page_of(c), p.page_of(99)), (Some(0), Some(second), None));
+
+    // Going there and back changes nothing.
+    let here = p.clone();
+    apply(&mut p, Command::OpenPage { id: 0 }).unwrap();
+    assert_eq!((&p.layers, p.width, p.page_ids()), (&first.layers, 1240, vec![0, second]));
+    apply(&mut p, Command::OpenPage { id: second }).unwrap();
+    assert_eq!(p, here);
+
+    // A copy shares no number with its original, and keeps what belongs together.
+    let third = apply(&mut p, Command::DuplicatePage { id: 0 }).unwrap().unwrap();
+    assert_eq!(p.page_ids(), [0, third, second]);
+    assert_eq!((p.page, p.layers.len()), (third, 2));
+    assert!(p.layers[0].group != 0 && p.layers[0].group == p.layers[1].group);
+    text(&mut p, "four");
+    let mut all: Vec<u64> = p.all_layers().map(|l| l.id).chain(p.page_ids()).collect();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), 2 + 1 + 3 + 3);
+    assert!(all.iter().all(|id| *id < p.next_id));
+
+    apply(&mut p, Command::MovePage { id: third, index: 9 }).unwrap();
+    assert_eq!((p.page_ids(), p.page), (vec![0, second, third], third));
+    apply(&mut p, Command::RemovePage { id: 0 }).unwrap();
+    assert_eq!((p.page_ids(), p.page), (vec![second, third], third));
+    apply(&mut p, Command::RemovePage { id: third }).unwrap();
+    assert_eq!((p.page, p.page_name.as_str(), p.width), (second, "in", 600));
+    assert!(apply(&mut p, Command::RemovePage { id: second }).is_err());
+    let copy: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(copy, p);
+}
+
+#[test]
+fn undo_goes_to_the_page_that_was_changed() {
+    let path = std::env::temp_dir().join(format!("studio-pages-{}.json", std::process::id()));
+    for kind in ["json", "history", "lock"] {
+        let _ = std::fs::remove_file(path.with_extension(kind));
+    }
+    let store = Store::open(&path).unwrap();
+    let (_, made) = store.edit(vec![Command::AddPage { name: None }]).unwrap();
+    let second = made[0];
+    let color = |c: &str| Command::SetCanvas {
+        name: None,
+        width: None,
+        height: None,
+        fps: None,
+        duration: None,
+        background: Some(c.into()),
+    };
+    store.edit(vec![color("#ff0000")]).unwrap();
+    store.edit(vec![Command::OpenPage { id: 0 }]).unwrap();
+    // The change was on the second page, and looking at the first is no step of its own.
+    let p = store.undo().unwrap();
+    assert_eq!((p.page, p.background.as_str()), (second, "#101018"));
+    store.edit(vec![Command::OpenPage { id: 0 }]).unwrap();
+    let p = store.redo().unwrap();
+    assert_eq!((p.page, p.background.as_str()), (second, "#ff0000"), "redo is still there after looking around");
+    store.undo().unwrap();
+    assert_eq!(store.undo().unwrap().page_ids(), [0]);
+
+    // Work for a layer on a page that is no longer open.
+    let mut p = store.load().unwrap();
+    let content = Content::Rect { width: 9.0, height: 9.0, color: "#ffffff".into(), radius: 0.0 };
+    let id = apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..Default::default() } }).unwrap().unwrap();
+    apply(&mut p, Command::AddPage { name: None }).unwrap();
+    let open = p.page;
+    for c in pages::on_page_of(&p, id, vec![Command::Set { id, prop: Prop::X, value: 7.0 }]) {
+        apply(&mut p, c).unwrap();
+    }
+    assert_eq!((p.page, p.pages[0].layers[0].x.value), (open, 7.0));
+    for kind in ["json", "history", "lock"] {
+        let _ = std::fs::remove_file(path.with_extension(kind));
+    }
+}
+
+#[test]
+fn a_still_page_is_shown_when_everything_is_there() {
+    let mut p = Project { duration: 10.0, ..Project::default() };
+    let mut add = |start: f32, end: f32| {
+        let content = Content::Rect { width: 9.0, height: 9.0, color: "#ffffff".into(), radius: 0.0 };
+        let layer = LayerSpec { content, start: Some(start), end: Some(end), ..Default::default() };
+        apply(&mut p, Command::AddLayer { layer }).unwrap().unwrap()
+    };
+    add(0.0, 10.0);
+    let id = add(2.0, 6.0);
+    add(3.0, 5.0);
+    let enter = Some(Transition { kind: TransitionKind::Fade, seconds: 1.5 });
+    apply(&mut p, Command::SetTransitions { id, enter, exit: None }).unwrap();
+    let t = p.best_moment();
+    assert!(t > 3.5 && t < 5.0, "{t}");
+    assert_eq!(Project::default().best_moment(), 0.0);
+    assert_eq!(pages::pixels_per_inch(1240, 1754).round(), 150.0);
+    assert_eq!(pages::pixels_per_inch(1754, 1240).round(), 150.0);
+    assert_eq!(pages::pixels_per_inch(1004, 650).round(), 300.0);
+}

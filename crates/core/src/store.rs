@@ -78,10 +78,14 @@ impl Store {
         let before = self.load()?;
         let mut project = before.clone();
         let mut created = Vec::new();
+        // Going to another page is not a change that could be undone.
+        let only_looks = commands.iter().all(|c| matches!(c, Command::OpenPage { .. }));
         for (i, c) in commands.into_iter().enumerate() {
             created.extend(apply(&mut project, c).map_err(|e| format!("command {i}: {e}"))?);
         }
-        if project != before {
+        if project != before && only_looks {
+            self.write(&project)?;
+        } else if project != before {
             let mut h = self.history()?;
             h.undo.push(before);
             if h.undo.len() > UNDO_STEPS {
@@ -122,6 +126,9 @@ impl Store {
         let mut h = self.history()?;
         let (from, to) = if forward { (&mut h.redo, &mut h.undo) } else { (&mut h.undo, &mut h.redo) };
         let Some(next) = from.pop() else { return Ok(current) };
+        // The way back leads to the page that was changed too.
+        let mut current = current;
+        current.open_page(next.page);
         to.push(current);
         self.write_history(&h)?;
         self.write(&next)?;

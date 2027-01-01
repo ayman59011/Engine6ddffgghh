@@ -9,6 +9,7 @@ mod icons;
 mod inspector;
 mod lang;
 mod library;
+mod pages;
 mod player;
 mod recorder;
 mod speech;
@@ -188,6 +189,7 @@ pub struct App {
     timeline: timeline::State,
     canvas: canvas::State,
     dialog: dialogs::State,
+    pages: pages::State,
     /// The welcome page is showing.
     start: bool,
     brush: Brush,
@@ -241,6 +243,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetCutout { id, cutout: Some(_) }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
         Command::SetCanvas { .. } | Command::SetCamera { .. } => Some(format!("{kind:?}")),
+        Command::RenamePage { id, .. } => Some(format!("{kind:?}{id}")),
         Command::CameraKeyframe { prop, t, .. } => Some(format!("{kind:?}{prop:?}{t}")),
         _ => None,
     }
@@ -269,7 +272,7 @@ impl App {
         let settings = current::Settings::load();
         lang::set_english(settings.english);
         let project = store.load()?;
-        let app = Self {
+        let mut app = Self {
             modified: modified(&store),
             project,
             settings,
@@ -293,6 +296,7 @@ impl App {
             timeline: timeline::State::default(),
             canvas: canvas::State::default(),
             dialog: dialogs::State::default(),
+            pages: pages::State::default(),
             start,
             brush: Brush { on: false, color: "#ff6a4d".into(), width: 14.0, points: Vec::new() },
             hand: hand::State::default(),
@@ -305,6 +309,7 @@ impl App {
             fonts: Arc::default(),
             store,
         };
+        app.dialog.suit(app.project.design);
         app.check_tools(&cc.egui_ctx);
         std::thread::spawn(crate::connect::refresh);
         let fonts = app.fonts.clone();
@@ -360,13 +365,15 @@ impl App {
                 self.sound = None;
                 self.timeline = timeline::State::default();
                 self.reload();
+                self.dialog.suit(self.project.design);
             }
             Err(e) => self.fail(e),
         }
     }
 
     /// Creates a project with a canvas of this size in the home folder and opens it.
-    fn create(&mut self, width: u32, height: u32) {
+    /// A design is a white sheet with its pages in view; a video begins black.
+    fn create(&mut self, width: u32, height: u32, design: bool) {
         let path = current::unused(t("مشروع", "Project"));
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
         self.open(path);
@@ -375,13 +382,14 @@ impl App {
             width: Some(width),
             height: Some(height),
             fps: None,
-            duration: Some(10.0),
-            background: Some("#000000".into()),
+            duration: Some(if design { 5.0 } else { 10.0 }),
+            background: Some(if design { "#ffffff" } else { "#000000" }.into()),
         };
-        if let Err(e) = self.store.edit(vec![size]) {
+        if let Err(e) = self.store.edit(vec![size, Command::SetDesign { on: design }]) {
             self.fail(e);
         }
         self.reload();
+        self.dialog.suit(design);
         self.start = false;
     }
 
@@ -478,7 +486,7 @@ impl App {
             }
         }
         self.project = preview;
-        if let Some(id) = last {
+        if let Some(id) = last.filter(|id| self.project.layer(*id).is_some()) {
             self.selected = vec![id];
         }
         for command in commands {
@@ -717,8 +725,11 @@ impl App {
         let row = self.project.layers.iter().find(visual).map(Layer::row).filter(|_| at.is_none() && !sound);
         let after = self.project.layers.iter().filter(|l| Some(l.row()) == row).map(|l| l.end).fold(0.0, f32::max);
         let start = at.unwrap_or(if sound { self.time } else { after });
-        let end = picture.then_some(start + 4.0);
-        let first = self.project.layers.is_empty();
+        // On a still page pictures lie on each other instead.
+        let still = picture && at.is_none() && self.project.design;
+        let (row, start) = if still { (None, 0.0) } else { (row, start) };
+        let end = picture.then_some(if still { self.project.duration } else { start + 4.0 });
+        let first = self.project.layers.is_empty() && !still;
         let layer = LayerSpec { content, start: Some(start), end, track: row, ..LayerSpec::default() };
         let commands = files::complete(&self.project, self.store.dir(), vec![Command::AddLayer { layer }]);
         if self.change_all(commands).is_some() {
@@ -732,8 +743,11 @@ impl App {
         }
     }
 
-    /// Where a new text or shape goes: from the playhead, for four seconds.
+    /// Where a new text or shape goes: from the playhead, for four seconds. On a still page, all the time.
     fn slot(&self) -> (f32, f32) {
+        if self.project.design {
+            return (0.0, self.project.duration);
+        }
         let start = if self.time >= self.project.duration - 0.1 { 0.0 } else { self.time };
         (start, (start + 4.0).min(self.project.duration.max(start + 0.5)))
     }
@@ -754,15 +768,29 @@ impl App {
         ctx: egui::Context,
     ) {
         let name = &self.project.name;
-        let free = |(w, h): (u32, u32)| {
-            let first = folder.join(format!("{name} {w}x{h}.mp4"));
-            let more = (2..1000).map(|i| folder.join(format!("{name} {w}x{h} ({i}).mp4")));
-            std::iter::once(first.clone()).chain(more).find(|f| !f.exists()).unwrap_or(first)
-        };
-        let files: Vec<_> = sizes.iter().map(|s| (free(*s), *s)).collect();
+        let files: Vec<_> =
+            sizes.iter().map(|s| (free_file(folder, &format!("{name} {}x{}", s.0, s.1), "mp4"), *s)).collect();
         let Some(last) = files.last().map(|f| f.0.clone()) else { return };
         self.export_with(Job::Export, ctx, move |p, base, go_on| {
             studio_render::export_sizes(p, base, &files, fill, options, go_on).map(|_| (last, files.len()))
+        });
+    }
+
+    fn export_pdf(&mut self, out: PathBuf, ids: Vec<u64>, print: bool, ctx: egui::Context) {
+        self.export_with(Job::Export, ctx, move |p, base, go_on| {
+            studio_render::export_pdf(p, base, &ids, print, &out, go_on).map(|_| (out, 1))
+        });
+    }
+
+    /// Saves each page as a picture of its own in a folder, beside any earlier ones.
+    fn export_pages(&mut self, folder: &Path, ids: &[u64], print: bool, ctx: egui::Context) {
+        let (all, name) = (self.project.page_ids(), &self.project.name);
+        let number = |id: &u64| all.iter().position(|i| i == id).unwrap_or(0) + 1;
+        let files: Vec<_> =
+            ids.iter().map(|id| (free_file(folder, &format!("{name} {}", number(id)), "png"), *id)).collect();
+        let Some(last) = files.last().map(|f| f.0.clone()) else { return };
+        self.export_with(Job::Export, ctx, move |p, base, go_on| {
+            studio_render::export_pictures(p, base, &files, print, go_on).map(|_| (last, files.len()))
         });
     }
 
@@ -878,6 +906,11 @@ impl App {
             } else if pressed(none, key) {
                 self.step(frames);
             }
+        }
+        if pressed(none, Key::PageDown) {
+            self.turn_page(1);
+        } else if pressed(none, Key::PageUp) {
+            self.turn_page(-1);
         }
         if pressed(none, Key::Home) {
             self.seek(0.0);
@@ -1016,6 +1049,13 @@ impl App {
     }
 }
 
+/// A file in the folder with this name, or with a number after it if that is taken.
+fn free_file(folder: &Path, name: &str, kind: &str) -> PathBuf {
+    let first = folder.join(format!("{name}.{kind}"));
+    let more = (2..1000).map(|i| folder.join(format!("{name} ({i}).{kind}")));
+    std::iter::once(first.clone()).chain(more).find(|f| !f.exists()).unwrap_or(first)
+}
+
 fn t_cut() -> &'static str {
     t("ضع خط الوقت فوق المقطع الذي تريد قصّه", "Put the playhead over the clip to cut")
 }
@@ -1077,6 +1117,10 @@ impl eframe::App for App {
                 .size_range(150.0..=tall * 0.6)
                 .frame(egui::Frame::new().fill(theme::PANEL))
                 .show(ui, |ui| self.timeline(ui));
+            if self.project.design || !self.project.pages.is_empty() {
+                let bare = egui::Frame::new().fill(theme::PANEL);
+                egui::Panel::bottom("pages").exact_size(84.0).frame(bare).show(ui, |ui| self.page_strip(ui));
+            }
             // The library is on the side where reading starts.
             let (near, far) = (360.0, 312.0);
             let bare = egui::Frame::new().fill(theme::PANEL);

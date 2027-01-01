@@ -44,6 +44,12 @@ struct Grab {
     rotation: f32,
 }
 
+/// Whether dark letters are easier to read on this colour.
+pub fn is_light(color: &str) -> bool {
+    let [r, g, b, a] = parse_color(color).unwrap_or([0; 4]).map(|v| v as f32 / 255.0);
+    (0.3 * r + 0.59 * g + 0.11 * b) * a > 0.6
+}
+
 fn clock(t: f32, fps: u32) -> String {
     let frame = ((t * fps as f32).round() as u32) % fps.max(1);
     let whole = ((t * fps as f32).round() as u32) / fps.max(1);
@@ -129,6 +135,18 @@ impl App {
                 ),
                 "",
             );
+            let pages = Tip(
+                t("الصفحات", "Pages"),
+                t(
+                    "لتصميم من عدة صفحات مثل عرض أو كتيّب. PageUp وPageDown للتنقل بينها",
+                    "For a design of several pages, such as slides or a booklet. PageUp and PageDown go through them",
+                ),
+                "",
+            );
+            let many = !self.project.pages.is_empty();
+            if icon_button(ui, icons::PAGES, self.project.design || many, pages).clicked() && !many {
+                self.change(Command::SetDesign { on: !self.project.design });
+            }
             let gauge = icon_button(ui, icons::GAUGE, self.canvas.quality != Quality::Auto, about);
             egui::Popup::menu(&gauge).show(|ui| {
                 for (q, name) in [
@@ -242,9 +260,11 @@ impl App {
         let c = rect.center();
         let line = |y: f32| Rect::from_center_size(c + vec2(0.0, y), vec2(rect.width() - 20.0, 24.0));
         paint_icon(painter, c - vec2(0.0, 48.0), icons::AI, 40.0, ACCENT);
-        write(painter, line(-8.0), t("ابدأ من هنا", "Start here"), 18.0, TEXT, Side::Center);
+        // It is written on the page, which can be white.
+        let (strong, weak) = if is_light(&self.project.background) { (BACK, FAINT) } else { (TEXT, WEAK) };
+        write(painter, line(-8.0), t("ابدأ من هنا", "Start here"), 18.0, strong, Side::Center);
         let text = t("اسحب فيديو أو صورة إلى النافذة", "Drop a video or picture on the window");
-        write(painter, line(20.0), text, 13.0, WEAK, Side::Center);
+        write(painter, line(20.0), text, 13.0, weak, Side::Center);
         let place = Rect::from_center_size(c + vec2(0.0, 58.0), vec2(200.0, 32.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
             let about = Tip(

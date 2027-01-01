@@ -23,6 +23,10 @@ pub struct State {
     several: bool,
     sizes: [bool; 5],
     fill: bool,
+    /// Every page, as a picture each. Pages left out, and whether they are for paper.
+    every: bool,
+    pub pages_off: Vec<u64>,
+    print: bool,
 }
 
 impl Default for State {
@@ -40,11 +44,19 @@ impl Default for State {
             several: false,
             sizes: [true, true, true, false, false],
             fill: true,
+            every: true,
+            pages_off: Vec::new(),
+            print: true,
         }
     }
 }
 
 impl State {
+    /// Begins with the format that suits a project.
+    pub fn suit(&mut self, design: bool) {
+        self.format = if design { "pdf" } else { "mp4" };
+        self.pages_off.clear();
+    }
     pub fn is_open(&self) -> bool {
         self.export || self.settings || self.keys || !self.missing.is_empty()
     }
@@ -123,19 +135,42 @@ impl App {
         let ready = *lock(&self.tools) == Tools::Ready;
         self.tools_notice(ui);
         label(ui, t("النوع", "Format"), 13.0, WEAK);
-        let formats = [("mp4", "MP4"), ("gif", "GIF"), ("png", t("صورة", "Picture")), ("mp3", "MP3"), ("wav", "WAV")];
+        let formats = [
+            ("mp4", "MP4"),
+            ("gif", "GIF"),
+            ("png", t("صورة", "Picture")),
+            ("pdf", "PDF"),
+            ("mp3", "MP3"),
+            ("wav", "WAV"),
+        ];
         segmented(ui, &mut self.dialog.format, &formats);
         let format = self.dialog.format;
+        let (many, picture) = (!self.project.pages.is_empty(), !matches!(format, "mp3" | "wav"));
         let about = match format {
             "mp4" => t("فيديو مع الصوت، يعمل في كل المواقع والأجهزة", "Video with sound, works everywhere"),
             "gif" => t("صورة متحركة بلا صوت، للمقاطع القصيرة", "Moving picture without sound, for short clips"),
+            "png" if many && self.dialog.every => {
+                t("صورة لكل صفحة، في اللحظة التي تكتمل فيها عناصرها", "A picture of each page, when all of it is there")
+            }
             "png" => t("الصورة الظاهرة الآن عند المؤشر", "The picture at the playhead"),
+            "pdf" => t(
+                "يُحفظ كما يظهر تمامًا، فالكتابة فيه صورة لا تُنسخ. ألوانه RGB، وتحوّلها المطبعة إن احتاجت",
+                "Looks exactly as it does here; its text is a picture and cannot be copied. Colours are RGB",
+            ),
             _ => t("صوت المشروع وحده", "Only the sound of the project"),
         };
         hint(ui, about);
+        if many && matches!(format, "mp4" | "gif") {
+            hint(ui, t("الصفحة المفتوحة فقط", "Only the open page"));
+        }
+        if format == "png" && many {
+            switch(ui, t("كل الصفحات", "All pages"), &mut self.dialog.every);
+        }
+        if format == "pdf" || (format == "png" && many && self.dialog.every) {
+            return self.export_sheets(ui, format);
+        }
         let p = &self.project;
         let own = p.width.min(p.height);
-        let picture = !matches!(format, "mp3" | "wav");
         if format == "mp4" {
             switch(ui, t("عدة مقاسات معًا", "Several sizes at once"), &mut self.dialog.several);
         }
@@ -220,6 +255,45 @@ impl App {
                     self.dialog.export = false;
                 }
             }
+        });
+    }
+
+    /// The rest of the export window for a PDF, or for a picture of each page.
+    fn export_sheets(&mut self, ui: &mut Ui, format: &'static str) {
+        ui.add_space(4.0);
+        let many = !self.project.pages.is_empty();
+        let ids = if many { self.page_choice(ui) } else { self.project.page_ids() };
+        label(ui, t("الدقة", "Resolution"), 13.0, WEAK);
+        let uses = [(false, t("للشاشة، ملف أصغر", "Screen, smaller")), (true, t("للطباعة 300 DPI", "Print, 300 DPI"))];
+        segmented(ui, &mut self.dialog.print, &uses);
+        let print = self.dialog.print;
+        ui.add_space(8.0);
+        let free = self.export.is_none() && !ids.is_empty();
+        let width = ui.available_width();
+        ui.add_enabled_ui(free, |ui| {
+            let head = t("تصدير", "Export");
+            let about = Tip(head, t("تختار مكان الحفظ", "You choose where"), "");
+            let text = match (many, rtl()) {
+                (true, true) => format!("اختر المكان وصدّر. الصفحات: {}", ids.len()),
+                (true, false) => format!("Choose place and export. Pages: {}", ids.len()),
+                _ => t("اختر المكان وصدّر", "Choose place and export").to_string(),
+            };
+            if !button(ui, Some(icons::EXPORT), &text, true, width, about).clicked() {
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            if format == "pdf" {
+                let name = format!("{}.pdf", self.project.name);
+                let dialog = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name);
+                let Some(out) = dialog.save_file() else { return };
+                self.flush();
+                self.export_pdf(out, ids, print, ctx);
+            } else {
+                let Some(folder) = rfd::FileDialog::new().pick_folder() else { return };
+                self.flush();
+                self.export_pages(&folder, &ids, print, ctx);
+            }
+            self.dialog.export = false;
         });
     }
 
@@ -382,6 +456,7 @@ fn keys_page(ui: &mut Ui) {
         ("K", t("إضافة مفتاح حركة", "Add a keyframe")),
         ("← →", t("إطار للخلف أو للأمام", "One frame back or forward")),
         ("Shift + ← →", t("ثانية للخلف أو للأمام", "One second back or forward")),
+        ("PageUp / PageDown", t("الصفحة السابقة أو التالية", "Previous or next page")),
         ("Home / End", t("بداية الفيديو ونهايته", "Start and end")),
         ("Ctrl + Z / Y", t("تراجع وإعادة", "Undo and redo")),
         ("Ctrl + C / X / V", t("نسخ وقص ولصق", "Copy, cut and paste")),

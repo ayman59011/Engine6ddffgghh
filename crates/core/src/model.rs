@@ -1,6 +1,7 @@
 use crate::curve::Curve;
 use crate::outline::Outline;
 use crate::pace::{self, Pace};
+use crate::pages::Page;
 use crate::space::Camera;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,22 @@ pub struct Project {
     /// Without one, layers are seen straight from the front.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
+    /// Made of still pages rather than of time, such as slides or a poster.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub design: bool,
+    /// The id of the open page. The canvas, its layers and camera above are those of this page.
+    #[serde(default)]
+    pub page: u64,
+    /// Empty when the user gave it none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page_name: String,
+    /// The other pages, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Page>,
+    /// How many of them come before the open one.
+    #[serde(default)]
+    pub pages_before: usize,
+    /// Also numbers the pages, so that no two things in a project share a number.
     pub next_id: u64,
 }
 
@@ -42,6 +59,11 @@ impl Default for Project {
             layers: Vec::new(),
             media: Vec::new(),
             camera: None,
+            design: false,
+            page: 0,
+            page_name: String::new(),
+            pages: Vec::new(),
+            pages_before: 0,
             next_id: 1,
         }
     }
@@ -58,7 +80,7 @@ impl Project {
     /// Every path that the project keeps, also those of files that are only in its library.
     pub fn paths_mut(&mut self) -> Vec<&mut String> {
         let mut all: Vec<&mut String> = self.media.iter_mut().collect();
-        for l in &mut self.layers {
+        for l in self.layers.iter_mut().chain(self.pages.iter_mut().flat_map(|p| &mut p.layers)) {
             if let Content::Image { path } | Content::Video { path, .. } | Content::Audio { path, .. } = &mut l.content
             {
                 all.push(path);

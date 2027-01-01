@@ -101,3 +101,4 @@ pub const MONITOR: char = '\u{e32e}';
 pub const SQUARE: char = '\u{e45e}';
 pub const CHAT: char = '\u{e16c}';
 pub const PACKAGE: char = '\u{e390}';
+pub const PAGES: char = '\u{e710}';

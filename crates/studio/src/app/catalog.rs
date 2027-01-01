@@ -419,6 +419,18 @@ pub fn sizes() -> [(u32, u32, &'static str, &'static str); 5] {
     ]
 }
 
+/// Canvas sizes for designs. Those on paper are known to `studio_core::pages`, which prints them at their size.
+pub fn designs() -> [(u32, u32, &'static str, &'static str); 6] {
+    [
+        (1920, 1080, t("عرض تقديمي", "Presentation"), t("شرائح 16:9", "Slides 16:9")),
+        (1240, 1754, t("صفحة A4", "A4 page"), t("21×29.7 سم", "21×29.7 cm")),
+        (1754, 1240, t("صفحة A4 عرضية", "A4 landscape"), t("29.7×21 سم", "29.7×21 cm")),
+        (1754, 2480, t("ملصق A3", "A3 poster"), t("29.7×42 سم", "29.7×42 cm")),
+        (1004, 650, t("بطاقة عمل", "Business card"), t("8.5×5.5 سم", "8.5×5.5 cm")),
+        (1280, 720, t("غلاف فيديو", "Video cover"), t("صورة مصغرة 16:9", "Thumbnail 16:9")),
+    ]
+}
+
 /// A ready look for text.
 #[derive(Clone)]
 pub struct TextLook {
@@ -524,7 +536,13 @@ pub fn text_looks() -> Vec<TextLook> {
 pub fn add_text(p: &Project, look: &TextLook, words: &str, start: f32, end: f32) -> Vec<Command> {
     let id = p.next_id;
     let size = (p.width.min(p.height) as f32 * look.size).round();
-    let content = Content::Text { text: words.into(), size, color: look.color.into(), font: look.font.into() };
+    // White letters with nothing around them would not be seen on a white page.
+    let bare = look.color == "#ffffff"
+        && look.style.outline == 0.0
+        && look.text.background.is_empty()
+        && look.gradient.is_none();
+    let color = if bare && super::canvas::is_light(&p.background) { "#1b1c22" } else { look.color };
+    let content = Content::Text { text: words.into(), size, color: color.into(), font: look.font.into() };
     let y = (look.size < 0.07).then_some(p.height as f32 * 0.86);
     let layer = LayerSpec { content, start: Some(start), end: Some(end), y, ..LayerSpec::default() };
     let mut out = vec![

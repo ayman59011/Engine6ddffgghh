@@ -286,6 +286,36 @@ pub enum Command {
         id: u64,
         index: usize,
     },
+    /// Whether the project is made of still pages, such as slides or a poster, rather than of time.
+    SetDesign {
+        on: bool,
+    },
+    /// Adds an empty page after the open one, with its size, and opens it. The other commands then work on
+    /// the new page. Returns its id.
+    AddPage {
+        name: Option<String>,
+    },
+    /// Copies a page with everything on it and opens the copy. Returns its id.
+    DuplicatePage {
+        id: u64,
+    },
+    /// Removes a page with everything on it.
+    RemovePage {
+        id: u64,
+    },
+    /// Index 0 is the first page.
+    MovePage {
+        id: u64,
+        index: usize,
+    },
+    RenamePage {
+        id: u64,
+        name: String,
+    },
+    /// Opens another page in the window too. Commands on layers and the canvas work on the open page.
+    OpenPage {
+        id: u64,
+    },
     /// Adds a ready design. See `TEMPLATES`.
     Template {
         name: String,
@@ -388,7 +418,10 @@ fn check_path(p: &str) -> Result<(), String> {
 }
 
 fn index_of(p: &Project, id: u64) -> Result<usize, String> {
-    p.layers.iter().position(|l| l.id == id).ok_or_else(|| format!("no layer with id {id}"))
+    p.layers.iter().position(|l| l.id == id).ok_or_else(|| match p.page_of(id) {
+        Some(page) => format!("layer {id} is on page {page}: use open_page first"),
+        None => format!("no layer with id {id}"),
+    })
 }
 
 fn check_times(start: f32, end: f32) -> Result<(), String> {
@@ -552,7 +585,7 @@ fn end_lone_groups(p: &mut Project) {
     p.layers.iter_mut().filter(|l| alone(l.group)).for_each(|l| l.group = 0);
 }
 
-/// Applies one command. Returns the id of the layer it created, if any.
+/// Applies one command. Returns the id of the layer or page it created, if any.
 /// On error the project is unchanged.
 pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
     match command {
@@ -1139,6 +1172,13 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let layer = p.layers.remove(i);
             p.layers.insert(index.min(p.layers.len()), layer);
         }
+        Command::SetDesign { on } => p.design = on,
+        Command::AddPage { name } => return pages::add(p, name).map(Some),
+        Command::DuplicatePage { id } => return pages::duplicate(p, id).map(Some),
+        Command::RemovePage { id } => pages::remove(p, id)?,
+        Command::MovePage { id, index } => pages::rearrange(p, id, index)?,
+        Command::RenamePage { id, name } => pages::rename(p, id, name)?,
+        Command::OpenPage { id } => pages::open(p, id)?,
         Command::Template { name, title, at } => templates::build(p, &name, &title, at)?,
     }
     Ok(None)

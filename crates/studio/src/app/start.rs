@@ -55,33 +55,21 @@ impl App {
             }
         });
         ui.add_space(22.0);
-        title(ui, t("مشروع جديد", "New project"));
+        title(ui, t("فيديو جديد", "New video"));
         hint(ui, t("اختر المقاس حسب المكان الذي ستنشر فيه", "Pick the size for where it will be shown"));
         ui.add_space(4.0);
-        let sizes = catalog::sizes();
-        let mut chosen = None;
-        grid(ui, sizes.len(), 176.0, 150.0, |ui, i, rect, response| {
-            let (w, h, name, use_) = sizes[i];
-            let hot = response.hovered();
-            ui.painter().rect_filled(rect, 12, if hot { HOVER } else { PANEL });
-            let edge = if hot { ACCENT } else { LINE };
-            ui.painter().rect_stroke(rect, 12, Stroke::new(1.0, edge), StrokeKind::Inside);
-            let k = 58.0 / w.max(h) as f32;
-            let frame = Rect::from_center_size(pos2(rect.center().x, rect.min.y + 46.0), vec2(w as f32, h as f32) * k);
-            ui.painter().rect_filled(frame, 5, if hot { ACCENT_SOFT } else { RAISED });
-            ui.painter().rect_stroke(frame, 5, Stroke::new(1.5, if hot { ACCENT } else { WEAK }), StrokeKind::Inside);
-            paint_icon(ui.painter(), frame.center(), icons::PLUS, 18.0, if hot { ACCENT } else { WEAK });
-            let line =
-                |y: f32| Rect::from_center_size(pos2(rect.center().x, rect.min.y + y), vec2(rect.width() - 12.0, 20.0));
-            write(ui.painter(), line(94.0), name, 14.5, TEXT, Side::Center);
-            write(ui.painter(), line(114.0), use_, 12.0, WEAK, Side::Center);
-            write(ui.painter(), line(132.0), &format!("{w}×{h}"), 11.5, FAINT, Side::Center);
-            if response.clicked() {
-                chosen = Some((w, h));
-            }
-        });
-        if let Some((w, h)) = chosen {
-            self.create(w, h);
+        let video = size_cards(ui, &catalog::sizes()).map(|s| (s, false));
+        ui.add_space(14.0);
+        title(ui, t("تصميم جديد", "New design"));
+        let about = t(
+            "عروض ووثائق من عدة صفحات، تُحفظ PDF أو صورًا وجاهزة للطباعة",
+            "Slides and documents of several pages, saved as PDF or pictures, ready to print",
+        );
+        hint(ui, about);
+        ui.add_space(4.0);
+        let design = size_cards(ui, &catalog::designs()).map(|s| (s, true));
+        if let Some(((w, h), design)) = video.or(design) {
+            self.create(w, h, design);
         }
         ui.add_space(14.0);
         title(ui, t("المشاريع السابقة", "Earlier projects"));
@@ -116,4 +104,30 @@ impl App {
             self.start = false;
         }
     }
+}
+
+/// Sizes to begin with. Returns the one that was clicked.
+fn size_cards(ui: &mut Ui, sizes: &[(u32, u32, &str, &str)]) -> Option<(u32, u32)> {
+    let mut chosen = None;
+    grid(ui, sizes.len(), 176.0, 150.0, |ui, i, rect, response| {
+        let (w, h, name, use_) = sizes[i];
+        let hot = response.hovered();
+        ui.painter().rect_filled(rect, 12, if hot { HOVER } else { PANEL });
+        let edge = if hot { ACCENT } else { LINE };
+        ui.painter().rect_stroke(rect, 12, Stroke::new(1.0, edge), StrokeKind::Inside);
+        let k = 58.0 / w.max(h) as f32;
+        let frame = Rect::from_center_size(pos2(rect.center().x, rect.min.y + 46.0), vec2(w as f32, h as f32) * k);
+        ui.painter().rect_filled(frame, 5, if hot { ACCENT_SOFT } else { RAISED });
+        ui.painter().rect_stroke(frame, 5, Stroke::new(1.5, if hot { ACCENT } else { WEAK }), StrokeKind::Inside);
+        paint_icon(ui.painter(), frame.center(), icons::PLUS, 18.0, if hot { ACCENT } else { WEAK });
+        let line =
+            |y: f32| Rect::from_center_size(pos2(rect.center().x, rect.min.y + y), vec2(rect.width() - 12.0, 20.0));
+        write(ui.painter(), line(94.0), name, 14.5, TEXT, Side::Center);
+        write(ui.painter(), line(114.0), use_, 12.0, WEAK, Side::Center);
+        write(ui.painter(), line(132.0), &format!("{w}×{h}"), 11.5, FAINT, Side::Center);
+        if response.clicked() {
+            chosen = Some((w, h));
+        }
+    });
+    chosen
 }

@@ -64,6 +64,28 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     assert!(!failed, "{answer}");
     assert!(home.join("exports/out 90x160.png").exists() && home.join("exports/out 100x100.png").exists());
 
+    // A second page, which is then seen and exported from the first.
+    let edit = json!({ "commands": [
+        { "op": "add_page", "name": "two" },
+        { "op": "resize", "width": 1240, "height": 1754 },
+        { "op": "add_layer", "layer": { "content": { "type": "ellipse", "width": 400, "height": 400, "color": "#ff0000" } } },
+        { "op": "open_page", "id": 0 },
+    ] });
+    let (failed, answer) = call("edit", edit).await;
+    assert!(!failed, "{answer}");
+    let made: Value = serde_json::from_str(answer[0]["text"].as_str().unwrap()).unwrap();
+    let page = &made["created_ids"][0];
+    assert!(!call("preview", json!({ "t": 0.0, "page": page })).await.0);
+    assert!(call("preview", json!({ "t": 0.0, "page": 999 })).await.0);
+    let (failed, answer) = call("export", json!({ "filename": "slides.pdf" })).await;
+    assert!(!failed, "{answer}");
+    assert!(!call("export", json!({ "filename": "one.pdf", "page": page })).await.0);
+    let count = |name: &str| {
+        let data = std::fs::read(home.join("exports").join(name)).unwrap();
+        data.windows(9).filter(|w| *w == b"/MediaBox").count()
+    };
+    assert_eq!((count("slides.pdf"), count("one.pdf")), (2, 1));
+
     // Mistakes come back as errors the model can read, and nothing escapes the folder.
     assert!(call("edit", json!({ "commands": [{ "op": "remove_layer", "id": 999 }] })).await.0);
     assert!(call("export", json!({ "filename": "../x.mp4" })).await.0);

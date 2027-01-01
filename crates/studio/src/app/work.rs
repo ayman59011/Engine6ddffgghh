@@ -10,7 +10,7 @@ use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use studio_core::Project;
+use studio_core::{pages, Project};
 
 enum Done {
     File(edited::Made),
@@ -88,16 +88,16 @@ impl App {
         let Some(done) = lock(&job.work).done.take() else { return };
         let (same, id) = (job.of == self.store.path, job.id);
         self.work = None;
+        // The user may have gone to another page meanwhile.
+        let there = self.project.page_of(id).and_then(|page| self.project.with_page(page)).filter(|_| same);
         let command = match done {
             Err(e) if e == "cancelled" => return self.toast(Kind::Note, t("أُلغي العمل", "Cancelled"), None),
             Err(e) => {
                 crate::report::log(&e);
                 return self.fail(e);
             }
-            Ok(Done::Path(found)) => return self.go_along(&found, same),
-            Ok(Done::File(made)) => {
-                self.project.layer(id).filter(|_| same).and_then(|l| made.replace(l, self.store.dir()))
-            }
+            Ok(Done::Path(found)) => return self.go_along(&found, id, there),
+            Ok(Done::File(made)) => there.and_then(|p| p.layer(id).and_then(|l| made.replace(l, self.store.dir()))),
         };
         let Some(command) = command else {
             return self.note(t(
@@ -106,7 +106,7 @@ impl App {
             ));
         };
         let before = self.project.clone();
-        self.change(command);
+        self.change_all(pages::on_page_of(&before, id, vec![command]));
         if self.project != before {
             self.toast(
                 Kind::Good,
@@ -116,14 +116,14 @@ impl App {
         }
     }
 
-    fn go_along(&mut self, found: &follow::Found, same: bool) {
-        let Some(commands) = found.commands(&self.project).filter(|_| same) else {
+    fn go_along(&mut self, found: &follow::Found, id: u64, there: Option<Project>) {
+        let Some(commands) = there.and_then(|p| found.commands(&p)) else {
             return self.note(t(
                 "لم أتمكن من تتبعه هنا. حدّد العنصر في لحظة أوضح أو بمربع أقرب إلى حدوده",
                 "It could not be followed here. Mark it at a clearer moment, or with a closer box",
             ));
         };
-        self.change_all(commands);
+        self.change_all(pages::on_page_of(&self.project, id, commands));
         self.flush();
         let (from, to, lost) = found.seen(self.project.fps);
         if !lost {

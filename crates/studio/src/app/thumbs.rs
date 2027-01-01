@@ -111,6 +111,21 @@ impl Thumbs {
         self.ready.get(&still)?.as_ref()
     }
 
+    /// The open page of what `make` gives, as a still. `version` changes when the page does, and the picture
+    /// before stays until the new one is there.
+    pub fn page(&mut self, of: &str, version: u64, make: impl Fn() -> Project) -> Option<&TextureHandle> {
+        let key = format!("{of}{version}");
+        if self.ready.get(&key).is_some_and(Option::is_some) {
+            self.ready.retain(|k, _| !k.starts_with(of) || *k == key);
+            return self.ready.get(&key)?.as_ref();
+        }
+        if !self.ready.contains_key(&key) {
+            let p = make();
+            self.ask(&key, move |r| r.frame(&p, p.best_moment(), 200.0 / p.width.max(p.height) as f32).ok());
+        }
+        self.ready.iter().find(|(k, t)| k.starts_with(of) && t.is_some())?.1.as_ref()
+    }
+
     /// The project at `t` in another picture size. `version` changes when the project does.
     pub fn sized(
         &mut self,

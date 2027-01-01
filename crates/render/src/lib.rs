@@ -9,6 +9,7 @@ pub mod fonts;
 pub mod lut;
 pub mod media;
 mod particles;
+mod pdf;
 pub mod remove;
 mod shapes;
 mod sizes;
@@ -20,6 +21,7 @@ mod text;
 pub mod track;
 
 pub use export::{export, hardware_encoder, Options};
+pub use pdf::{export_pdf, export_pictures, sharpness};
 pub use sizes::{export_sizes, resized, Covering};
 
 use rayon::prelude::*;

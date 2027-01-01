@@ -137,8 +137,7 @@ fn write(p: &Project, base: &Path, part: &Path, tell: &mut dyn FnMut(f32) -> boo
         names.of.into_iter().filter(|(f, _)| f.is_file()).map(|(f, name)| (f, format!("media/{name}"))).collect();
     files.sort_by(|a, b| a.1.cmp(&b.1));
     let used: Vec<&str> = p
-        .layers
-        .iter()
+        .all_layers()
         .filter_map(|l| match &l.content {
             Content::Text { font, .. } => Some(font.as_str()),
             _ => None,

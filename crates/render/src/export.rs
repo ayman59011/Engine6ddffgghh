@@ -41,7 +41,7 @@ pub fn hardware_encoder() -> Option<&'static str> {
     })
 }
 
-/// Writes the project to `out` as .mp4, .gif, .png, .mp3 or .wav.
+/// Writes the open page to `out` as .mp4, .gif, .png, .mp3 or .wav, or every page as .pdf.
 /// `progress` gets 0 to 1 and returns false to cancel. The file appears only when complete.
 pub fn export(
     p: &Project,
@@ -57,6 +57,9 @@ pub fn export(
     let p = &project;
     let zoom = options.scale.clamp(0.05, 4.0);
     let kind = out.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if kind == "pdf" {
+        return crate::export_pdf(p, base, &p.page_ids(), true, out, progress);
+    }
     let part = out.with_extension(format!("part.{kind}"));
     let mut renderer = Renderer::new(base);
     let result = match kind.as_str() {
@@ -64,7 +67,7 @@ pub fn export(
         "gif" => gif(&mut renderer, p, &part, zoom, progress),
         "mp4" => mp4(&mut renderer, p, base, &part, &options, progress),
         "mp3" | "wav" => sound(p, base, &part, progress),
-        _ => return Err("export to .mp4, .gif, .png, .mp3 or .wav".into()),
+        _ => return Err("export to .mp4, .gif, .png, .pdf, .mp3 or .wav".into()),
     }
     .and_then(|_| std::fs::rename(&part, out).map_err(|e| e.to_string()));
     if result.is_err() {
