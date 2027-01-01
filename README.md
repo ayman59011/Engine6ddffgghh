@@ -8,6 +8,8 @@
 2. ثبّت ffmpeg (لازم للفيديو والصوت وتصدير MP4): `winget install ffmpeg`
 3. شغّل `motion-studio.exe`.
 
+إن لم يفتح التطبيق فستظهر رسالة بالسبب، ويُحفظ في `MotionStudio\error.log` داخل مجلد المستخدم.
+
 من المصدر: `cargo run --release`
 
 ## ربط الذكاء الاصطناعي

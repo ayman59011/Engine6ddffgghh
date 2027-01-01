@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 studio-core = { path = "../core" }
 studio-render = { path = "../render" }
-eframe = "0.38"
+eframe = { version = "0.38", features = ["glow"] }
 rfd = "0.18"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "macros"] }
 tokio = { version = "1", features = ["rt", "io-std", "macros"] }

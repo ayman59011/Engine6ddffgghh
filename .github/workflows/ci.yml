@@ -14,6 +14,17 @@ jobs:
       - run: choco install ffmpeg -y --no-progress
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: The window opens
+        shell: pwsh
+        run: |
+          $env:MOTION_STUDIO_HOME = "$env:RUNNER_TEMP\studio"
+          $app = Start-Process target/release/motion-studio.exe -PassThru
+          Start-Sleep -Seconds 20
+          $app.Refresh()
+          Get-Content "$env:MOTION_STUDIO_HOME\error.log" -ErrorAction SilentlyContinue
+          if ($app.HasExited) { throw "the app closed with code $($app.ExitCode)" }
+          if ($app.MainWindowTitle -ne "Motion Studio") { throw "no window: '$($app.MainWindowTitle)'" }
+          Stop-Process -Id $app.Id
       - uses: actions/upload-artifact@v4
         with:
           name: Motion-Studio-windows

@@ -4,7 +4,7 @@ mod player;
 mod timeline;
 mod worker;
 
-use crate::current;
+use crate::{current, report};
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,8 +18,26 @@ pub fn run(path: Option<PathBuf>) -> Result<(), String> {
         None => current::open()?,
     };
     current::set(&store)?;
+    // OpenGL is light and works on most PCs. Where it does not, wgpu can use
+    // DirectX or Vulkan, down to Windows' software renderer.
+    let mut failures = Vec::new();
+    for renderer in [eframe::Renderer::Glow, eframe::Renderer::Wgpu] {
+        match std::panic::catch_unwind(|| open_window(store.clone(), renderer)) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(e)) => failures.push(format!("{renderer:?}: {e}")),
+            Err(_) => failures.push(format!("{renderer:?}: crashed")),
+        }
+        if let Some(last) = failures.last() {
+            report::log(last);
+        }
+    }
+    Err(failures.join("\n"))
+}
+
+fn open_window(store: Store, renderer: eframe::Renderer) -> Result<(), String> {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1360.0, 860.0]).with_min_inner_size([800.0, 500.0]),
+        renderer,
         ..Default::default()
     };
     eframe::run_native("Motion Studio", options, Box::new(|cc| Ok(Box::new(App::new(cc, store)?))))
@@ -299,7 +317,7 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.flush();
     }
 }

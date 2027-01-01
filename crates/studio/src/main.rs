@@ -6,6 +6,7 @@
 mod app;
 mod current;
 mod mcp;
+mod report;
 
 use std::path::PathBuf;
 use studio_core::Store;
@@ -15,7 +16,14 @@ fn main() {
     let result = match args.first().map(String::as_str) {
         Some("mcp") => mcp::serve(args.get(1).map(PathBuf::from)),
         Some("render") => render(&args[1..]),
-        first => app::run(first.map(PathBuf::from)),
+        first => {
+            report::start();
+            let result = app::run(first.map(PathBuf::from));
+            if let Err(e) = &result {
+                report::fatal(e);
+            }
+            result
+        }
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
