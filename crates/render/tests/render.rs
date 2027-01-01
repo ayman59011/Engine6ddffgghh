@@ -465,3 +465,16 @@ fn depth_and_the_camera_draw_where_they_are_computed() {
     let old = serde_json::to_string(&Project::default()).unwrap();
     assert!(!old.contains("camera") && serde_json::from_str::<Project>(&old).unwrap().camera.is_none());
 }
+
+#[test]
+fn text_can_be_see_through() {
+    let alpha = |color: &str| {
+        let mut p = Project { width: 200, height: 100, background: "#00000000".into(), ..Project::default() };
+        let content = Content::Text { text: "■■".into(), size: 60.0, color: color.into(), font: String::new() };
+        apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } }).unwrap();
+        let pix = studio_render::Renderer::new(".").frame(&p, 0.0, 1.0).unwrap();
+        pix.pixels().iter().map(|p| p.alpha()).max().unwrap()
+    };
+    assert_eq!(alpha("#ffffff"), 255);
+    assert!((60..=68).contains(&alpha("#ffffff40")), "{}", alpha("#ffffff40"));
+}

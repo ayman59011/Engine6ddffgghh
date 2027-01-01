@@ -2,16 +2,35 @@ use crate::command::add_layer;
 use crate::*;
 
 /// Name and purpose of each ready design.
-pub const TEMPLATES: [(&str, &str); 6] = [
+pub const TEMPLATES: [(&str, &str); 22] = [
     ("quote", "a quotation in an elegant font"),
     ("countdown", "3, 2, 1 before the title"),
     ("end_screen", "closing card asking to subscribe"),
     ("intro", "animated title card for a video"),
     ("lower_third", "name bar that slides in at the bottom"),
     ("post", "square social media post"),
+    ("hook", "large words on yellow that catch the eye at the start of a short video"),
+    ("news", "news bar at the bottom; more: label"),
+    ("chapter", "title of a part of a video; more: its number"),
+    ("follow", "small card with a name and a follow button; more: button"),
+    ("sale", "offer; more: percent, line under it, button"),
+    ("product", "new product, with a place for its picture; more: badge, price, line under the title"),
+    ("event", "invitation; more: day, month, time and place"),
+    ("hiring", "job offer; more: line above, button"),
+    ("tip", "advice on a card; more: label"),
+    ("congrats", "congratulations with confetti; more: large word above the title"),
+    ("greeting", "greeting for a feast, with a crescent; more: line under it"),
+    ("slide_title", "first slide; more: speaker"),
+    ("slide_points", "slide with up to 6 points; more: the points"),
+    ("slide_compare", "slide with two cards; more: first name, its text, second name, its text"),
+    ("slide_number", "slide with one large number; more: the number"),
+    ("slide_end", "last slide; more: line under the title"),
 ];
 
-pub(crate) fn build(p: &mut Project, name: &str, title: &str, at: Option<f32>) -> Result<(), String> {
+pub(crate) fn build(p: &mut Project, name: &str, title: &str, at: Option<f32>, more: &[String]) -> Result<(), String> {
+    if more.len() > 12 {
+        return Err("a design has at most 12 more lines".into());
+    }
     let mut next = p.clone();
     next.layers.clear();
     if let Some(at) = at {
@@ -106,6 +125,7 @@ pub(crate) fn build(p: &mut Project, name: &str, title: &str, at: Option<f32>) -
                 apply(&mut next, Command::SetTransitions { id, enter: Some(enter), exit: None })?;
             }
         }
+        other if designs::build(&mut next, other, title, more)? => {}
         other => return Err(format!("unknown template '{other}'")),
     }
     if let Some(at) = at {

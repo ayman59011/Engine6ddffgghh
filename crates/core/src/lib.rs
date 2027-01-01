@@ -1,6 +1,7 @@
 //! Project model and editing commands, shared by the window and the MCP server.
 mod command;
 pub mod curve;
+mod designs;
 mod model;
 pub mod outline;
 pub mod pace;

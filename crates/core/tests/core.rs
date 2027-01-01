@@ -60,8 +60,14 @@ fn bad_input_is_refused() {
 fn every_template_builds() {
     for (name, _) in TEMPLATES {
         let mut p = Project::default();
-        apply(&mut p, Command::Template { name: name.into(), title: "Hi".into(), at: None }).unwrap();
+        apply(&mut p, Command::Template { name: name.into(), title: "Hi".into(), at: None, more: Vec::new() }).unwrap();
         assert!(!p.layers.is_empty(), "{name}");
+        // On a tall canvas, with a long title and words of its own.
+        let mut p = Project { width: 1080, height: 1920, duration: 0.5, ..Project::default() };
+        let title = "عنوان طويل جدًا لا يتسع له سطر واحد في هذه الصورة".to_string();
+        let more = vec!["كلمة".to_string(); 6];
+        apply(&mut p, Command::Template { name: name.into(), title, at: Some(1.0), more }).unwrap();
+        assert!(p.layers.iter().all(|l| l.start >= 1.0 && l.end > l.start), "{name}");
     }
 }
 
@@ -211,7 +217,8 @@ fn rows_captions_and_templates() {
 
     for (name, _) in TEMPLATES {
         let n = p.layers.len();
-        apply(&mut p, Command::Template { name: name.into(), title: "Hi".into(), at: Some(4.0) }).unwrap();
+        apply(&mut p, Command::Template { name: name.into(), title: "Hi".into(), at: Some(4.0), more: Vec::new() })
+            .unwrap();
         assert!(p.layers.len() > n && p.layers[n..].iter().all(|l| l.start >= 4.0), "{name}");
         assert_eq!((p.width, p.duration), (1280, 9.0));
     }

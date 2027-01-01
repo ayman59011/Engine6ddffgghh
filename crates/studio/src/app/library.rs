@@ -23,6 +23,8 @@ pub struct State {
     shape_color: String,
     title: String,
     whole_project: bool,
+    /// Which of `catalog::template_groups` is shown.
+    group: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -42,6 +44,7 @@ impl Default for State {
             shape_color: "#ff6a4d".into(),
             title: String::new(),
             whole_project: false,
+            group: 0,
         }
     }
 }
@@ -825,34 +828,85 @@ impl App {
 
     fn templates_section(&mut self, ui: &mut Ui) {
         title(ui, t("القوالب", "Templates"));
+        let groups = catalog::template_groups();
+        let names: Vec<(usize, &str)> = groups.iter().enumerate().map(|(i, g)| (i, g.0)).collect();
+        segmented(ui, &mut self.library.group, &names);
+        let slides = self.library.group == groups.len() - 1;
         hint(ui, t("اكتب العنوان ثم اختر التصميم", "Type the title, then pick a design"));
         let options = super::edit::Options { hint: t("العنوان", "Title"), ..Default::default() };
         self.fields.show(ui, Id::unique("template title"), &mut self.library.title, options);
-        let places = [(false, t("أضف عند المؤشر", "Add at playhead")), (true, t("استبدل المشروع", "Replace project"))];
-        segmented(ui, &mut self.library.whole_project, &places);
+        if slides {
+            hint(ui, t("كل شريحة تُضاف في صفحة جديدة", "Each slide is added as a new page"));
+            let about = Tip(
+                t("عرض تقديمي كامل", "Whole presentation"),
+                t("يضيف الشرائح الخمس لتكتب فوقها", "Adds all five slides for you to write over"),
+                "",
+            );
+            let width = ui.available_width();
+            if button(ui, Some(icons::PAGES), about.0, true, width, about).clicked() {
+                self.add_slides(groups[3].1);
+            }
+        } else {
+            let places =
+                [(false, t("أضف عند المؤشر", "Add at playhead")), (true, t("استبدل ما هنا", "Replace all here"))];
+            segmented(ui, &mut self.library.whole_project, &places);
+        }
+        let group = groups[self.library.group].1;
         let mut add = None;
-        grid(ui, TEMPLATES.len(), 118.0, 92.0, |ui, i, rect, response| {
-            let name = TEMPLATES[i].0;
+        grid(ui, group.len(), 118.0, 92.0, |ui, i, rect, response| {
+            let name = group[i];
             let (words, example) = catalog::template(name);
             let key = format!("template:{name}:{}", rtl());
             let picture = self.thumbs.design(ui.ctx(), &key, 2.4, response.hovered(), || {
                 let mut p = Project { width: 640, height: 360, ..Project::default() };
-                let _ = apply(&mut p, Command::Template { name: name.into(), title: example.into(), at: None });
+                let template =
+                    Command::Template { name: name.into(), title: example.into(), at: None, more: Vec::new() };
+                let _ = apply(&mut p, template);
                 p
             });
             card(ui, rect, &response, picture, words, false);
             if response.clicked() {
-                add = Some(i);
+                add = Some(name);
             }
         });
-        if let Some(i) = add {
-            let name = TEMPLATES[i].0;
-            let typed = self.library.title.trim();
-            let title = if typed.is_empty() { catalog::template(name).1.to_string() } else { typed.to_string() };
-            let at = (!self.library.whole_project).then_some(self.time);
-            self.change(Command::Template { name: name.into(), title, at });
-            self.selected.clear();
+        let Some(name) = add else { return };
+        if slides {
+            return self.add_slides(&[name]);
         }
+        let at = (!self.library.whole_project).then_some(self.time);
+        let title = self.template_title(name);
+        self.change(Command::Template { name: name.into(), title, at, more: Vec::new() });
+        self.selected.clear();
+        // To where all of it has come in.
+        self.seek((at.unwrap_or(0.0) + 2.4).min(self.project.duration - 0.1));
+    }
+
+    fn template_title(&self, name: &str) -> String {
+        let typed = self.library.title.trim();
+        if typed.is_empty() { catalog::template(name).1 } else { typed }.to_string()
+    }
+
+    /// Adds slides as pages after the open one, which is used for the first of them while it is empty.
+    fn add_slides(&mut self, names: &[&str]) {
+        let mut commands = Vec::new();
+        let first = self.project.layers.is_empty();
+        let mut empty = first;
+        if empty && self.project.pages.is_empty() {
+            commands.push(Command::SetDesign { on: true });
+        }
+        for (i, name) in names.iter().enumerate() {
+            if !std::mem::take(&mut empty) {
+                commands.push(Command::AddPage { name: None });
+            }
+            // What was typed is the title of the presentation, not of every slide in it.
+            let title = if i == 0 { self.template_title(name) } else { catalog::template(name).1.to_string() };
+            commands.push(Command::Template { name: name.to_string(), title, at: None, more: Vec::new() });
+        }
+        if first {
+            commands.push(Command::OpenPage { id: self.project.page });
+        }
+        self.change_all(commands);
+        self.selected.clear();
     }
 }
 

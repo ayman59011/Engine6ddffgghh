@@ -328,8 +328,12 @@ pub enum Command {
     Template {
         name: String,
         title: String,
-        /// Where to insert it, in seconds. Leave out to replace every layer.
+        /// Where to insert it, in seconds. Leave out to replace every layer of the open page.
         at: Option<f32>,
+        /// What it says besides the title, in the order given in `TEMPLATES`. Usual words are used for
+        /// what is left out, in Arabic if the title is.
+        #[serde(default)]
+        more: Vec<String>,
     },
 }
 
@@ -1208,7 +1212,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         Command::MovePage { id, index } => pages::rearrange(p, id, index)?,
         Command::RenamePage { id, name } => pages::rename(p, id, name)?,
         Command::OpenPage { id } => pages::open(p, id)?,
-        Command::Template { name, title, at } => templates::build(p, &name, &title, at)?,
+        Command::Template { name, title, at, more } => templates::build(p, &name, &title, at, &more)?,
     }
     Ok(None)
 }

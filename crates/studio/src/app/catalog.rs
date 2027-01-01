@@ -404,8 +404,37 @@ pub fn template(name: &str) -> (&'static str, &'static str) {
         "quote" => (t("اقتباس", "Quote"), t("اكتب الاقتباس هنا", "Write a quote")),
         "countdown" => (t("عد تنازلي", "Countdown"), t("نبدأ الآن", "Here we go")),
         "end_screen" => (t("خاتمة", "End screen"), t("شكرًا للمشاهدة", "Thanks for watching")),
+        "hook" => (t("عنوان خاطف", "Hook"), t("لن تصدق هذا!", "You won't believe this!")),
+        "news" => (t("شريط أخبار", "News bar"), t("اكتب الخبر هنا", "Write the news here")),
+        "chapter" => (t("فصل", "Chapter"), t("عنوان الفصل", "Chapter title")),
+        "follow" => (t("بطاقة متابعة", "Follow card"), t("اسم الحساب", "Account name")),
+        "sale" => (t("تخفيض", "Sale"), t("تخفيضات الموسم", "Season sale")),
+        "product" => (t("منتج جديد", "New product"), t("اسم المنتج", "Product name")),
+        "event" => (t("دعوة لمناسبة", "Event"), t("اسم المناسبة", "Event name")),
+        "hiring" => (t("وظيفة", "Job offer"), t("مصمم جرافيك", "Graphic designer")),
+        "tip" => (t("نصيحة", "Tip"), t("اكتب نصيحتك هنا", "Write your tip here")),
+        "congrats" => (t("تهنئة", "Congratulations"), t("اسم الشخص", "Their name")),
+        "greeting" => (t("عيد مبارك", "Greeting"), t("عيد مبارك", "Happy feast")),
+        "slide_title" => (t("غلاف", "Cover"), t("عنوان العرض", "Presentation title")),
+        "slide_points" => (t("نقاط", "Points"), t("أهم النقاط", "Main points")),
+        "slide_compare" => (t("مقارنة", "Comparison"), t("قبل وبعد", "Before and after")),
+        "slide_number" => (t("رقم كبير", "Large number"), t("من عملائنا يعودون إلينا", "of our customers return")),
+        "slide_end" => (t("ختام", "Closing"), t("شكرًا لكم", "Thank you")),
         _ => ("", ""),
     }
+}
+
+/// The ready designs by what they are for. The last group are slides, each a page of its own.
+pub fn template_groups() -> [(&'static str, &'static [&'static str]); 4] {
+    [
+        (
+            t("فيديو", "Video"),
+            &["intro", "hook", "lower_third", "news", "chapter", "follow", "countdown", "end_screen"],
+        ),
+        (t("إعلان", "Ads"), &["sale", "product", "event", "hiring"]),
+        (t("منشور", "Posts"), &["post", "quote", "tip", "congrats", "greeting"]),
+        (t("شرائح", "Slides"), &["slide_title", "slide_points", "slide_compare", "slide_number", "slide_end"]),
+    ]
 }
 
 /// Canvas sizes by where the video will be shown.
@@ -598,4 +627,19 @@ pub fn sample() -> Project {
     let gradient = Some(Gradient { from: "#4a7fd6".into(), to: "#ffb27d".into(), angle: 90.0 });
     let _ = apply(&mut p, Command::SetGradient { id: sky, gradient });
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_template_is_offered_once_with_a_name() {
+        let mut offered: Vec<&str> = template_groups().iter().flat_map(|g| g.1).copied().collect();
+        offered.sort_unstable();
+        let mut all: Vec<&str> = TEMPLATES.iter().map(|t| t.0).collect();
+        all.sort_unstable();
+        assert_eq!(offered, all);
+        assert!(all.iter().all(|name| !template(name).0.is_empty()));
+    }
 }

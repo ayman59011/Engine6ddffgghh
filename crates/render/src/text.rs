@@ -81,6 +81,9 @@ impl Text {
                 let at = glyph.physical((pad, run.line_y + pad), 1.0);
                 let base = cosmic_text::Color::rgba(r, g, b, a);
                 self.cache.with_pixels(&mut self.fonts, at.cache_key, base, |x, y, c| {
+                    // It says how much of the pixel the letter covers, without the colour's own opacity.
+                    let seen = (c.a() as u32 * a as u32 + 127) / 255;
+                    let c = cosmic_text::Color::rgba(c.r(), c.g(), c.b(), seen as u8);
                     let (x, y) = (x + at.x, y + at.y);
                     if x >= 0 && y >= 0 && x < pw && y < ph && c.a() > 0 {
                         let dst = &mut pixels[(y * pw + x) as usize];
