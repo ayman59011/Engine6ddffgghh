@@ -89,7 +89,8 @@ fn what_passes_by_leaves_no_trace() {
     let mark = around(177.0, 117.0, 66.0, 86.0);
     assert_eq!(remove::video(&with, (0.0, 4.0), 2.0, &mark, &stopped, &mut |_| false).unwrap_err(), "cancelled");
     assert!(!stopped.exists() && !d.join("stopped.part.mp4").exists());
-    std::fs::remove_dir_all(d).unwrap();
+    // On Windows a stopped ffmpeg can hold its file for a moment longer.
+    let _ = std::fs::remove_dir_all(d);
 }
 
 #[test]
@@ -110,7 +111,8 @@ fn what_never_moves_is_filled_without_flicker() {
         // As bright as beside it, and the same all the time.
         assert!((mean(f, 340, 55) - mean(f, 200, 55)).abs() < 4.0 && (mean(f, 340, 55) - first).abs() < 2.0);
     }
-    std::fs::remove_dir_all(d).unwrap();
+    // On Windows a stopped ffmpeg can hold its file for a moment longer.
+    let _ = std::fs::remove_dir_all(d);
 }
 
 #[test]
@@ -122,7 +124,8 @@ fn a_moving_camera_is_refused() {
     let e = remove::video(&with, (0.0, 4.0), 2.0, &around(177.0, 117.0, 66.0, 86.0), &out, &mut |_| true).unwrap_err();
     assert!(e.contains("camera moves"), "{e}");
     assert!(!out.exists());
-    std::fs::remove_dir_all(d).unwrap();
+    // On Windows a stopped ffmpeg can hold its file for a moment longer.
+    let _ = std::fs::remove_dir_all(d);
 }
 
 #[test]
@@ -155,5 +158,6 @@ fn a_thing_goes_from_a_picture() {
     println!("{wrong} of 1600 differ");
     assert!(wrong < 400, "{wrong}");
     assert!(remove::picture(&file, &Mark::default(), &out, &mut |_| true).is_err());
-    std::fs::remove_dir_all(d).unwrap();
+    // On Windows a stopped ffmpeg can hold its file for a moment longer.
+    let _ = std::fs::remove_dir_all(d);
 }
