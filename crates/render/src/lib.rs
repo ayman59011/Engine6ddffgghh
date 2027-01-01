@@ -5,6 +5,7 @@ mod export;
 pub mod fonts;
 pub mod media;
 mod shapes;
+pub mod steady;
 mod stretch;
 mod style;
 mod text;

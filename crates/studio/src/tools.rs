@@ -1,12 +1,12 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, facts, files, speech};
+use crate::{current, edited, facts, files, speech};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use studio_core::{Command, Content, Store, FONTS, TEMPLATES};
-use studio_render::{audio, fonts, Options, Renderer};
+use studio_render::{audio, fonts, steady, Options, Renderer};
 
 pub const INSTRUCTIONS: &str = "Motion Studio edits videos and pictures made of layers on a timeline. \
 Call get_project first. Change it with edit, which applies a list of commands as one undo step; \
@@ -77,6 +77,19 @@ fn auto() -> String {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Steady {
+    /// A video layer.
+    id: u64,
+    /// How much movement is smoothed away: 10 is light, 25 usual, 60 strong.
+    #[serde(default = "usual")]
+    smooth: u32,
+}
+
+fn usual() -> u32 {
+    steady::USUAL
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct New {
     /// Letters, digits, spaces, '-' and '_'.
     name: String,
@@ -104,6 +117,7 @@ pub fn list(outside: bool) -> Vec<Tool> {
         tool::<Nothing>("redo", "Redo the last undone edit."),
         tool::<Preview>("preview", "See the frame at a moment as a picture."),
         tool::<Silences>("remove_silences", "Cut the silent parts out of a clip with speech and close the gaps."),
+        tool::<Steady>("steady", "Take the shake of a hand-held camera out of a video clip. Takes a while."),
         tool::<Export>("export", "Export the project to MP4 (with sound), GIF, PNG, MP3 or WAV."),
     ];
     if speech::OFFERED {
@@ -175,6 +189,16 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let commands = vec![Command::KeepRanges { id: args.id, ranges }];
             store.edit(commands)?;
             text(json!({ "removed_seconds": gone }))
+        }
+        "steady" => {
+            let args: Steady = read(args)?;
+            let kind = edited::Kind::Steady(args.smooth.clamp(1, 200));
+            let go_on = &mut |_| !stop.load(Ordering::Relaxed);
+            let made = edited::make(&store.load()?, store.dir(), args.id, kind, go_on)?;
+            let p = store.load()?;
+            let command = p.layer(args.id).and_then(|l| made.replace(l, store.dir()));
+            store.edit(vec![command.ok_or("the clip changed meanwhile and was left as it is")?])?;
+            text(json!({ "steadied": args.id }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

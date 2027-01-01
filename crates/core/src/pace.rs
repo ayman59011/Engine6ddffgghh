@@ -15,7 +15,7 @@ pub struct Pace {
 pub const MOST: usize = 8;
 
 pub fn check(points: &[Pace]) -> Result<(), String> {
-    let fits = |p: &Pace| p.at.is_finite() && p.at >= 0.0 && (0.25..=4.0).contains(&p.speed);
+    let fits = |p: &Pace| p.at.is_finite() && (0.25..=4.0).contains(&p.speed);
     if points.len() == 1 || points.len() > MOST || !points.iter().all(fits) {
         return Err(format!("give 2 to {MOST} points with a speed of 0.25 to 4, or none"));
     }

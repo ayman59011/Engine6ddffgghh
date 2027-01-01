@@ -3,7 +3,7 @@ use super::lang::{layer_name, rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, lock, update, App};
-use crate::{facts::Facts, files};
+use crate::{edited, facts::Facts, files};
 use eframe::egui::{self, Id, Ui};
 use studio_core::*;
 
@@ -168,6 +168,9 @@ impl App {
         self.content(ui, l);
         if l.is_media() {
             self.media_part(ui, l);
+        }
+        if matches!(l.content, Content::Video { .. }) && l.freeze.is_none() {
+            self.shake(ui, l);
         }
         if matches!(l.content, Content::Audio { .. }) {
             self.fades(ui, l);
@@ -463,6 +466,34 @@ impl App {
                     self.change(Command::Freeze { id: l.id, t: self.time, seconds: 2.0 });
                 }
             }
+        });
+    }
+
+    fn shake(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("تثبيت الاهتزاز", "Camera shake"), false, |ui| {
+            hint(
+                ui,
+                t(
+                    "للفيديو المصوّر باليد. يكبّر الصورة قليلًا ليخفي الحواف",
+                    "For hand-held video. Enlarges the picture a little to hide the edges",
+                ),
+            );
+            use studio_render::steady::{LIGHT, STRONG, USUAL};
+            let levels = [(LIGHT, t("خفيف", "Light")), (USUAL, t("متوسط", "Medium")), (STRONG, t("قوي", "Strong"))];
+            segmented(ui, &mut self.smooth, &levels);
+            let free = self.work.is_none();
+            ui.add_enabled_ui(free, |ui| {
+                let about = Tip(
+                    t("تثبيت", "Steady"),
+                    t("يعمل في الخلفية ويبقى ملفك الأصلي كما هو", "Works in the background. Your file is kept"),
+                    "",
+                );
+                let (width, text) = (ui.available_width(), t("ثبّت المقطع", "Steady this clip"));
+                if button(ui, Some(icons::VIDEO), text, false, width, about).clicked() {
+                    let name = t("يثبّت الفيديو", "Steadying");
+                    self.start_work(l.id, edited::Kind::Steady(self.smooth), name, ui.ctx().clone());
+                }
+            });
         });
     }
 

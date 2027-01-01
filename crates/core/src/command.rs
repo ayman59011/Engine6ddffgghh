@@ -172,6 +172,13 @@ pub enum Command {
     DetachAudio {
         id: u64,
     },
+    /// Shows another file in place of a video or sound: the same recording after some work on it.
+    /// `skipped` is how many seconds of the old file are missing at the start of the new one.
+    Relink {
+        id: u64,
+        path: String,
+        skipped: f32,
+    },
     /// Keeps only these parts of a layer, as [start, end] in project seconds, and closes the gaps.
     KeepRanges {
         id: u64,
@@ -722,6 +729,23 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             // Below everything, as sound rows usually are.
             p.layers.insert(0, sound);
             return Ok(Some(new));
+        }
+        Command::Relink { id, path, skipped } => {
+            finite(skipped, "skipped")?;
+            let i = index_of(p, id)?;
+            let l = &mut p.layers[i];
+            let (Content::Video { path: old, offset, .. } | Content::Audio { path: old, offset, .. }) = &mut l.content
+            else {
+                return Err("only video and audio have another version".into());
+            };
+            if path.is_empty() {
+                return Err("name a file".into());
+            }
+            old.clone_from(&path);
+            *offset = (*offset - skipped).max(0.0);
+            l.pace.iter_mut().for_each(|p| p.at -= skipped);
+            l.freeze = l.freeze.map(|f| (f - skipped).max(0.0));
+            add_media(p, path);
         }
         Command::KeepRanges { id, mut ranges } => {
             let layer = p.layers[index_of(p, id)?].clone();

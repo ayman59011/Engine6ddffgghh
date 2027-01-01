@@ -126,6 +126,7 @@ fn step(name: &str, args: &serde_json::Value) -> (char, String) {
                 format!("Looking at {moment:.1} s")
             },
         ),
+        "steady" => plain(icons::VIDEO, t("يثبّت الاهتزاز", "Taking out the shake")),
         "remove_silences" => plain(icons::CUT_SILENCE, t("يحذف السكتات", "Removing silences")),
         "export" => {
             let file = args["filename"].as_str().unwrap_or("");

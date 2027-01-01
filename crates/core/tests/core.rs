@@ -303,3 +303,20 @@ fn later_clips_on_the_row_follow_a_change_of_speed() {
     apply(&mut p, speed(0.25)).unwrap();
     assert_eq!((spans(&p), p.layer(c).unwrap().source_time(12.0)), (vec![(0.0, 12.0), (12.0, 15.0)], Some(6.0)));
 }
+
+#[test]
+fn another_version_of_a_file_shows_the_same_moments() {
+    let mut p = Project { duration: 20.0, ..Project::default() };
+    let a = video(&mut p, 0.0, 9.0);
+    let b = apply(&mut p, Command::Split { id: a, t: 4.0 }).unwrap().unwrap();
+    let points = vec![Pace { at: 5.0, speed: 1.0 }, Pace { at: 7.0, speed: 0.5 }];
+    apply(&mut p, Command::SetPace { id: b, points }).unwrap();
+    let before = p.layer(b).unwrap().clone();
+    apply(&mut p, Command::Relink { id: b, path: "b.mp4".into(), skipped: 3.0 }).unwrap();
+    let after = p.layer(b).unwrap();
+    assert_eq!((after.start, after.end), (before.start, before.end));
+    for t in [4.0, 6.0, 8.5] {
+        assert!((after.source_time(t).unwrap() + 3.0 - before.source_time(t).unwrap()).abs() < 1e-3);
+    }
+    assert!(p.media.contains(&"b.mp4".to_string()));
+}

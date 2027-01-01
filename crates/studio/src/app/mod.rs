@@ -17,6 +17,7 @@ mod thumbs;
 mod timeline;
 mod topbar;
 mod widgets;
+mod work;
 mod worker;
 
 use crate::{current, facts, files, report};
@@ -176,6 +177,9 @@ pub struct App {
     tools: Arc<Mutex<Tools>>,
     assistant: assistant::State,
     speech: speech::State,
+    work: Option<work::Job>,
+    /// How much shake to take out.
+    smooth: u32,
     /// Fonts to choose from besides the built-in ones: added by the user, then installed on the computer.
     fonts: Arc<Mutex<(Vec<String>, Vec<String>)>>,
 }
@@ -255,6 +259,8 @@ impl App {
             tools: Arc::new(Mutex::new(Tools::Checking)),
             assistant: assistant::State::default(),
             speech: speech::State::default(),
+            work: None,
+            smooth: studio_render::steady::USUAL,
             fonts: Arc::default(),
             store,
         };
@@ -823,6 +829,7 @@ impl eframe::App for App {
         }
         self.follow_assistant(&ctx);
         self.follow_speech();
+        self.follow_work();
 
         let now = Instant::now();
         self.play((now - self.last_tick).as_secs_f32().min(0.25));

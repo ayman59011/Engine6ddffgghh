@@ -15,7 +15,10 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     let tools = client.list_all_tools().await.unwrap();
     let mut names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     names.sort();
-    assert_eq!(names, ["edit", "export", "get_project", "new_project", "preview", "redo", "remove_silences", "undo"]);
+    assert_eq!(
+        names,
+        ["edit", "export", "get_project", "new_project", "preview", "redo", "remove_silences", "steady", "undo"]
+    );
 
     let call = |name: &'static str, args: Value| {
         let params = CallToolRequestParams::new(name).with_arguments(args.as_object().cloned().unwrap());

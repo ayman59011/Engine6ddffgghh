@@ -7,6 +7,7 @@ mod app;
 mod chat;
 mod connect;
 mod current;
+mod edited;
 mod facts;
 mod files;
 mod mcp;

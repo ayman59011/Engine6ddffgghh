@@ -87,6 +87,7 @@ impl App {
         };
         ui.scope_builder(egui::UiBuilder::new().max_rect(end).layout(layout), |ui| {
             self.export_button(ui);
+            self.work_progress(ui);
             separator(ui);
             let settings = Tip(
                 t("الإعدادات", "Settings"),
