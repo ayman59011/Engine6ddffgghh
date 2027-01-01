@@ -206,6 +206,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetTextStyle { id, .. }
         | Command::SetGradient { id, .. }
         | Command::SetMotion { id, .. }
+        | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }
         | Command::SetMask { id, .. }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
@@ -433,7 +434,9 @@ impl App {
             let heard = |p: &Project| -> Vec<Layer> { p.layers.iter().filter(|l| l.is_media()).cloned().collect() };
             of.duration == now.duration && heard(of) == heard(now)
         };
-        if self.sound.as_ref().is_none_or(|s| !same(&s.of, &self.project)) {
+        // While something is being dragged the sound goes on as it was.
+        let held = self.sound.is_some() && !self.draft.is_empty();
+        if !held && self.sound.as_ref().is_none_or(|s| !same(&s.of, &self.project)) {
             self.sound = None;
             let player = player::Player::start(&self.project, self.store.dir(), self.time).unwrap_or_else(|e| {
                 self.fail(e);

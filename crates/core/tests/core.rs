@@ -220,3 +220,86 @@ fn rows_captions_and_templates() {
     ids.dedup();
     assert_eq!(ids.len(), p.layers.len(), "ids are unique");
 }
+
+#[test]
+fn a_changing_speed_survives_cuts_trims_and_reverse() {
+    let pace = |at, speed| Pace { at, speed };
+    for reverse in [false, true] {
+        let mut p = Project { duration: 60.0, ..Project::default() };
+        let id = video(&mut p, 1.0, 9.0);
+        let flags = Flags { reverse: Some(reverse), ..Flags::default() };
+        apply(&mut p, Command::SetFlags { id, flags }).unwrap();
+        let points = vec![pace(2.0, 1.0), pace(3.0, 0.25), pace(5.0, 0.25), pace(6.0, 2.0)];
+        apply(&mut p, Command::SetPace { id, points }).unwrap();
+        let whole = p.layer(id).unwrap().clone();
+        let at = |p: &Project, id, t| p.layer(id).unwrap().source_time(t).unwrap();
+        // The same part of the file plays: 2 s even, 2 s at a quarter, 2 s at double, and the changes between.
+        let changes = 4f32.ln() / 0.75 + 8f32.ln() / 1.75;
+        assert!((whole.end - whole.start - (2.0 + 8.0 + 1.0 + changes)).abs() < 1e-3, "{}", whole.end);
+        let ends = (at(&p, id, whole.start), at(&p, id, whole.end));
+        let (a, b) = if reverse { (ends.1, ends.0) } else { ends };
+        assert!(a.abs() < 1e-3 && (b - 8.0).abs() < 1e-3, "{ends:?}");
+        // The picture's speed is what was asked for.
+        let middle = whole.start + if reverse { whole.end - whole.start - 6.0 } else { 6.0 };
+        assert!(((at(&p, id, middle + 0.1) - at(&p, id, middle)).abs() / 0.1 - 0.25).abs() < 0.01);
+        // Parts keep showing what the whole did.
+        let later = apply(&mut p, Command::Split { id, t: 5.5 }).unwrap().unwrap();
+        let trim = Command::UpdateLayer {
+            id: later,
+            name: None,
+            content: None,
+            start: Some(6.5),
+            end: None,
+            visible: None,
+            blend: None,
+        };
+        apply(&mut p, trim).unwrap();
+        for (id, t) in [(id, 1.5), (id, 4.0), (later, 6.5), (later, 9.0), (later, 12.0)] {
+            let (now, then) = (at(&p, id, t), whole.source_time(t).unwrap());
+            assert!((now - then).abs() < 2e-3, "{t}: {now} {then}");
+        }
+        // An even speed again gives the old length back.
+        let mut q = Project { layers: vec![whole], ..p.clone() };
+        apply(&mut q, Command::SetPace { id, points: vec![] }).unwrap();
+        assert!((q.layers[0].end - 9.0).abs() < 1e-3);
+        let bad = [vec![pace(1.0, 1.0)], vec![pace(2.0, 1.0), pace(1.0, 1.0)], vec![pace(0.0, 1.0), pace(1.0, 9.0)]];
+        for points in bad {
+            assert!(apply(&mut q, Command::SetPace { id, points }).is_err());
+        }
+    }
+}
+
+#[test]
+fn own_curves_follow_their_handles() {
+    for t in [0.1, 0.4, 0.8] {
+        assert!((Ease::Curve([0.25, 0.25, 0.75, 0.75]).apply(t) - t).abs() < 1e-3);
+    }
+    // The same as cubic-bezier(.42, 0, 1, 1) in a browser.
+    assert!((Ease::Curve([0.42, 0.0, 1.0, 1.0]).apply(0.5) - 0.3154).abs() < 2e-3);
+    let mut p = Project::default();
+    let id = video(&mut p, 0.0, 2.0);
+    let key = |x1| Command::Keyframe { id, prop: Prop::X, t: 0.0, value: 1.0, ease: Ease::Curve([x1, 0.0, 1.0, 1.0]) };
+    assert!(apply(&mut p, key(2.0)).is_err());
+    apply(&mut p, key(0.2)).unwrap();
+    let text = serde_json::to_string(&p).unwrap();
+    assert_eq!(serde_json::from_str::<Project>(&text).unwrap(), p);
+}
+
+#[test]
+fn later_clips_on_the_row_follow_a_change_of_speed() {
+    let mut p = Project { duration: 10.0, ..Project::default() };
+    let a = video(&mut p, 0.0, 9.0);
+    let b = apply(&mut p, Command::Split { id: a, t: 3.0 }).unwrap().unwrap();
+    let c = apply(&mut p, Command::Split { id: b, t: 6.0 }).unwrap().unwrap();
+    let speed = |s| Command::SetClip { id: a, speed: Some(s), crop: None, fade_in: None, fade_out: None };
+    apply(&mut p, speed(0.5)).unwrap();
+    assert_eq!(spans(&p), [(0.0, 6.0), (6.0, 9.0), (9.0, 12.0)]);
+    apply(&mut p, speed(1.0)).unwrap();
+    assert_eq!(spans(&p), [(0.0, 3.0), (3.0, 6.0), (6.0, 9.0)]);
+    // A gap is used up before anything moves.
+    apply(&mut p, Command::RemoveLayer { id: b }).unwrap();
+    apply(&mut p, speed(0.75)).unwrap();
+    assert_eq!(spans(&p), [(0.0, 4.0), (6.0, 9.0)]);
+    apply(&mut p, speed(0.25)).unwrap();
+    assert_eq!((spans(&p), p.layer(c).unwrap().source_time(12.0)), (vec![(0.0, 12.0), (12.0, 15.0)], Some(6.0)));
+}

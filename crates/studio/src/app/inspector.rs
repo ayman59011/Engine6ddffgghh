@@ -434,6 +434,7 @@ impl App {
                     fade_out: None,
                 });
             }
+            self.pace(ui, l);
             let mut muted = l.muted;
             if switch(ui, t("كتم الصوت", "Mute"), &mut muted) {
                 self.flag(l.id, Flags { muted: Some(muted), ..Flags::default() });
@@ -463,6 +464,88 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Speed that changes inside the clip, as a graph over the part of the file that plays.
+    fn pace(&mut self, ui: &mut Ui, l: &Layer) {
+        let (a, b) = (l.source_time(l.start).unwrap_or(0.0), l.source_time(l.end).unwrap_or(0.0));
+        if l.freeze.is_some() || (b - a).abs() < 0.3 {
+            return;
+        }
+        // Left is the start of the clip, also when it plays backwards.
+        let file = |x: f32| a + (b - a) * x;
+        let gap = 0.03 / (b - a).abs();
+        let mut points: Vec<[f32; 2]> = Vec::new();
+        if !l.pace.is_empty() {
+            let inside = l.pace.iter().map(|p| (p.at - a) / (b - a)).filter(|x| *x > gap && *x < 1.0 - gap);
+            points = [0.0, 1.0].into_iter().chain(inside).map(|x| [x, pace::speed(&l.pace, file(x))]).collect();
+            points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        }
+        let before = points.clone();
+        let paces = catalog::paces();
+        let same = |ready: &[(f32, f32)]| {
+            let close = |(p, r): (&[f32; 2], &(f32, f32))| (p[0] - r.0).abs() < 5e-3 && (p[1] - r.1).abs() < 5e-3;
+            points.len() == ready.len() && points.iter().zip(ready).all(close)
+        };
+        const OWN: usize = 99;
+        let mut pick = if points.is_empty() { 0 } else { paces.iter().position(|p| same(p.1)).map_or(OWN, |i| i + 1) };
+        let mut options = vec![(0, t("ثابتة", "Even").to_string())];
+        options.extend(paces.iter().enumerate().map(|(i, p)| (i + 1, p.0.to_string())));
+        if pick == OWN {
+            options.push((OWN, t("تغيّر خاص", "My own").to_string()));
+        }
+        if choose(ui, t("تغيّر السرعة", "Speed change"), &mut pick, &options) {
+            points = match pick {
+                0 => Vec::new(),
+                i => paces.get(i - 1).map_or(Vec::new(), |p| p.1.iter().map(|(x, v)| [*x, *v]).collect()),
+            };
+        }
+        if !points.is_empty() && points == before {
+            // Every step up is twice as fast.
+            let up = |v: f32| (v.log2() + 2.0) / 4.0;
+            let shown: Vec<[f32; 2]> = points.iter().map(|p| [p[0], up(p[1])]).collect();
+            let curve = |x: f32| up(pace::speed(&l.pace, file(x)));
+            let (response, moved) = graph(ui, 96.0, &shown, curve, &[0.25, 0.5, 0.75], false);
+            let last = points.len() - 1;
+            if let Some((i, [x, y])) = moved {
+                let speed = 2f32.powf(y * 4.0 - 2.0);
+                points[i][1] = if (speed - 1.0).abs() < 0.06 { 1.0 } else { speed.clamp(0.25, 4.0) };
+                if i > 0 && i < last {
+                    let (lo, hi) = (points[i - 1][0] + gap, points[i + 1][0] - gap);
+                    if lo < hi {
+                        points[i][0] = x.clamp(lo, hi);
+                    }
+                }
+            } else if let Some(p) = response.interact_pointer_pos().filter(|_| response.double_clicked()) {
+                let x = ((p.x - response.rect.min.x - 9.0) / (response.rect.width() - 18.0)).clamp(0.0, 1.0);
+                let reach = 14.0 / response.rect.width();
+                match points.iter().position(|q| (q[0] - x).abs() < reach) {
+                    Some(i) if i > 0 && i < last => drop(points.remove(i)),
+                    Some(_) => {}
+                    None if points.len() < pace::MOST => {
+                        let i = points.partition_point(|q| q[0] < x);
+                        points.insert(i, [x, pace::speed(&l.pace, file(x))]);
+                    }
+                    None => {}
+                }
+            }
+            tip(
+                response,
+                Tip(
+                    t("منحنى السرعة", "Speed graph"),
+                    t(
+                        "الأعلى أسرع والأسفل أبطأ. اسحب النقاط، وانقر مرتين لإضافة نقطة أو حذفها",
+                        "Higher is faster. Drag the points; double-click to add or remove one",
+                    ),
+                    "",
+                ),
+            );
+        }
+        if points != before {
+            let mut all: Vec<Pace> = points.iter().map(|[x, v]| Pace { at: file(*x).max(0.0), speed: *v }).collect();
+            all.sort_by(|a, b| a.at.total_cmp(&b.at));
+            self.change(Command::SetPace { id: l.id, points: all });
+        }
     }
 
     fn fades(&mut self, ui: &mut Ui, l: &Layer) {
@@ -569,8 +652,13 @@ impl App {
             // The curve that leaves the last keyframe before the playhead.
             let before = |p: Prop| l.track(p).keys.iter().rev().find(|k| k.t <= self.time + 1e-3).copied();
             let mut ease = Prop::ALL.iter().find_map(|p| before(*p)).map_or(Ease::default(), |k| k.ease);
-            let eases = catalog::EASES.map(|e| (e, catalog::ease(e).to_string()));
-            if choose(ui, t("نوع الحركة", "Curve"), &mut ease, &eases) {
+            let mut eases: Vec<_> = catalog::EASES.iter().map(|e| (*e, catalog::ease(*e).to_string())).collect();
+            if matches!(ease, Ease::Curve(_)) {
+                eases.push((ease, catalog::ease(ease).to_string()));
+            }
+            let mut changed = choose(ui, t("نوع الحركة", "Curve"), &mut ease, &eases);
+            changed |= ease_graph(ui, &mut ease);
+            if changed {
                 let set = |p: &Prop| {
                     let k = before(*p)?;
                     Some(Command::Keyframe { id: l.id, prop: *p, t: k.t, value: k.v, ease })
@@ -717,4 +805,37 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
         _ => (icons::SHAPES, rgb(112, 78, 160)),
     }
+}
+
+/// The movement between two keyframes as a curve with two handles.
+fn ease_graph(ui: &mut Ui, ease: &mut Ease) -> bool {
+    // Where the handles of a ready curve would be.
+    let mut handles = match *ease {
+        Ease::Linear | Ease::Hold => [0.25, 0.25, 0.75, 0.75],
+        Ease::EaseIn => [0.33, 0.0, 0.67, 0.0],
+        Ease::EaseOut => [0.33, 1.0, 0.67, 1.0],
+        Ease::EaseInOut => [0.33, 0.0, 0.67, 1.0],
+        Ease::Back => [0.34, 1.5, 0.64, 1.0],
+        Ease::Curve(h) => h,
+    };
+    // A little room below the start and above the end, for movements that overshoot.
+    let up = |v: f32| (v + 0.5) / 2.0;
+    let shown = [[handles[0], up(handles[1])], [handles[2], up(handles[3])]];
+    let now = *ease;
+    let (response, moved) = graph(ui, 120.0, &shown, |x| up(now.apply(x)), &[up(0.0), up(1.0)], true);
+    tip(
+        response,
+        Tip(
+            t("منحنى الحركة", "Motion curve"),
+            t(
+                "من المفتاح السابق إلى التالي. اسحب المقبضين: كلما كان الخط أشد ميلًا كانت الحركة أسرع",
+                "From this keyframe to the next. Drag the two handles: the steeper the line, the faster the move",
+            ),
+            "",
+        ),
+    );
+    let Some((i, [x, y])) = moved else { return false };
+    (handles[i * 2], handles[i * 2 + 1]) = (x, (y * 2.0 - 0.5).clamp(-0.5, 1.5));
+    *ease = Ease::Curve(handles);
+    true
 }

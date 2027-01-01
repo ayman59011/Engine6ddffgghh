@@ -430,3 +430,52 @@ pub fn fill_picture(painter: &Painter, rect: Rect, picture: &egui::TextureHandle
 pub fn notice<R>(ui: &mut Ui, fill: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new().fill(fill).corner_radius(RADIUS).inner_margin(10.0).show(ui, add).inner
 }
+
+/// A graph with points to drag. All places are 0 to 1, from the left and from the bottom.
+/// `stems` ties the points to the ends, as the handles of a curve. `mark` is a level worth showing.
+/// Returns the point that moved and where the pointer took it.
+pub fn graph(
+    ui: &mut Ui,
+    height: f32,
+    points: &[[f32; 2]],
+    curve: impl Fn(f32) -> f32,
+    marks: &[f32],
+    stems: bool,
+) -> (Response, Option<(usize, [f32; 2])>) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
+    let inner = rect.shrink(9.0);
+    let place = |[x, y]: [f32; 2]| pos2(inner.min.x + x * inner.width(), inner.max.y - y * inner.height());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, RADIUS, BACK);
+    for m in marks {
+        painter.line_segment([place([0.0, *m]), place([1.0, *m])], egui::Stroke::new(1.0, LINE));
+    }
+    let line: Vec<_> = (0..=80).map(|i| i as f32 / 80.0).map(|x| place([x, curve(x)])).collect();
+    painter.add(egui::Shape::line(line, egui::Stroke::new(2.0, ACCENT)));
+
+    let near = |p: egui::Pos2| {
+        let far = |i: usize| place(points[i]).distance(p);
+        (0..points.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).filter(|i| far(*i) < 16.0)
+    };
+    let held = response.id.with("held");
+    if response.drag_started() {
+        let at = ui.input(|i| i.pointer.press_origin()).and_then(near);
+        ui.data_mut(|d| d.insert_temp(held, at));
+    }
+    let pointer = response.interact_pointer_pos();
+    let active: Option<usize> = ui.data(|d| d.get_temp(held)).flatten().filter(|_| response.dragged());
+    let over = active.or_else(|| response.hover_pos().and_then(near));
+    for (i, p) in points.iter().enumerate() {
+        if stems {
+            let end = if i == 0 { [0.0, curve(0.0)] } else { [1.0, curve(1.0)] };
+            painter.line_segment([place(end), place(*p)], egui::Stroke::new(1.0, WEAK));
+        }
+        painter.circle_filled(place(*p), if over == Some(i) { 6.5 } else { 5.0 }, TEXT);
+    }
+    let moved = active.zip(pointer).map(|(i, p)| {
+        let x = ((p.x - inner.min.x) / inner.width()).clamp(0.0, 1.0);
+        let y = ((inner.max.y - p.y) / inner.height()).clamp(0.0, 1.0);
+        (i, [x, y])
+    });
+    (response, moved.filter(|(i, p)| points[*i] != *p))
+}

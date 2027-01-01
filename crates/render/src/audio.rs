@@ -1,5 +1,5 @@
 //! The sound of a project as one ffmpeg mix, used by export and by playback.
-use crate::{media, resolve};
+use crate::{media, resolve, stretch};
 use std::path::Path;
 use std::process::Command;
 use studio_core::{Content, Ease, Layer, Project, Track};
@@ -28,16 +28,33 @@ pub fn add_inputs(
         if !media::probe(&file)?.has_audio {
             continue;
         }
-        let first_second = l.source_time(if l.reverse { end } else { begin }).unwrap_or(0.0);
-        command
-            .args(["-protocol_whitelist", "file,pipe", "-ss", &first_second.to_string()])
-            .args(["-t", &((end - begin) * l.speed).to_string(), "-i"])
-            .arg(media::input(&file));
         let n = filters.len();
-        // atempo changes speed without changing pitch; one step reaches no lower than 0.5.
-        let tempo =
-            if l.speed < 0.5 { format!("atempo=0.5,atempo={}", l.speed * 2.0) } else { format!("atempo={}", l.speed) };
-        let turn = if l.reverse { "areverse," } else { "" };
+        let clean = if l.denoise > 0.0 {
+            format!("highpass=f=80,afftdn=nr={:.1}:nf=-25:tn=1,", 6.0 + 24.0 * l.denoise.min(1.0))
+        } else {
+            String::new()
+        };
+        let prepare = if l.pace.is_empty() {
+            let (a, b) = (l.source_time(begin).unwrap_or(0.0), l.source_time(end).unwrap_or(0.0));
+            command
+                .args(["-protocol_whitelist", "file,pipe", "-ss", &a.min(b).to_string()])
+                .args(["-t", &(a - b).abs().to_string(), "-i"])
+                .arg(media::input(&file));
+            // atempo changes speed without changing pitch; one step reaches no lower than 0.5.
+            let tempo = if l.speed < 0.5 {
+                format!("atempo=0.5,atempo={}", l.speed * 2.0)
+            } else {
+                format!("atempo={}", l.speed)
+            };
+            format!("{}asetpts=PTS-STARTPTS,{clean}{tempo}", if l.reverse { "areverse," } else { "" })
+        } else {
+            let ready = stretch::ready(l, &file, &clean)?;
+            command
+                .args(["-protocol_whitelist", "file,pipe", "-ss", &(begin - l.start).to_string()])
+                .args(["-t", &(end - begin).to_string(), "-i"])
+                .arg(media::input(&ready));
+            "asetpts=PTS-STARTPTS".to_string()
+        };
         let mut gain = format!("{}*{}", volume.min(4.0), level(&l.volume, begin));
         if l.fade_in > 0.0 {
             gain = format!("{gain}*min(1,(t+{})/{})", begin - l.start, l.fade_in);
@@ -45,17 +62,9 @@ pub fn add_inputs(
         if l.fade_out > 0.0 {
             gain = format!("{gain}*max(0,min(1,({}-t)/{}))", l.end - begin, l.fade_out);
         }
-        let clean = if l.denoise > 0.0 {
-            format!("highpass=f=80,afftdn=nr={:.1}:nf=-25:tn=1,", 6.0 + 24.0 * l.denoise.min(1.0))
-        } else {
-            String::new()
-        };
         ducks.push(l.duck);
         let delay = ((begin - from) * 1000.0).round() as u64;
-        filters.push(format!(
-            "[{}:a]{turn}asetpts=PTS-STARTPTS,{clean}{tempo},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]",
-            first + n
-        ));
+        filters.push(format!("[{}:a]{prepare},volume='{gain}':eval=frame,adelay={delay}:all=1[a{n}]", first + n));
     }
     if filters.is_empty() {
         return Ok(None);
@@ -136,7 +145,7 @@ pub fn sounding(peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
 pub fn spoken(layer: &Layer, peaks: &[f32], level: f32, pause: f32) -> Vec<[f32; 2]> {
     let (Content::Video { offset, .. } | Content::Audio { offset, .. }) = &layer.content else { return Vec::new() };
     let place = |s: f32| {
-        let since = (s - offset) / layer.speed;
+        let since = layer.lasts(*offset, s);
         if layer.reverse {
             layer.end - since
         } else {

@@ -87,3 +87,33 @@ fn steady_noise_is_taken_out() {
     assert!(quiet < 0.35 && speech > 0.85, "noise left {quiet}, sound kept {speech}");
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn sound_stays_with_the_picture_when_the_speed_changes() {
+    let d = dir("pace");
+    // A short beep at every second of the file.
+    let beeps = sound(&d, "beeps.wav", "sine=1000:d=10,volume='4*lt(mod(t,1),0.1)':eval=frame:enable=1");
+    for reverse in [false, true] {
+        let mut p = Project { duration: 40.0, ..Project::default() };
+        let layer = LayerSpec { content: beeps.clone(), start: Some(0.5), end: Some(10.5), ..Default::default() };
+        let id = apply(&mut p, Command::AddLayer { layer }).unwrap().unwrap();
+        let flags = Flags { reverse: Some(reverse), ..Flags::default() };
+        apply(&mut p, Command::SetFlags { id, flags }).unwrap();
+        let points = [(2.5, 1.0), (3.5, 0.3), (5.5, 0.3), (6.5, 3.0)].map(|(at, speed)| Pace { at, speed }).to_vec();
+        apply(&mut p, Command::SetPace { id, points }).unwrap();
+        let l = p.layers[0].clone();
+        p.duration = l.end;
+        let heard = mix(&p, &d);
+        assert!((heard.len() as f32 / RATE as f32 - l.end).abs() < 0.1);
+        for second in 1..9 {
+            // The middle of the beep, on the timeline.
+            let at = second as f32 + 0.05;
+            let t = if reverse { l.end - l.lasts(0.0, at) } else { l.start + l.lasts(0.0, at) };
+            let window = |t: f32| tone(&heard, 1000.0, t - 0.01, t + 0.01);
+            assert!(window(t) > 0.1, "no beep for second {second} at {t}, reverse {reverse}: {}", window(t));
+            let quiet = if reverse { l.end - l.lasts(0.0, at + 0.5) } else { l.start + l.lasts(0.0, at + 0.5) };
+            assert!(window(quiet) < 0.05, "a sound at {quiet}: {}", window(quiet));
+        }
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}

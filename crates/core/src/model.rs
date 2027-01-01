@@ -1,3 +1,4 @@
+use crate::pace::{self, Pace};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +83,8 @@ pub struct Layer {
     pub effects: Vec<Effect>,
     /// Playback rate of video and audio.
     pub speed: f32,
+    /// Speed that changes inside the clip, on top of `speed`. Empty when it does not.
+    pub pace: Vec<Pace>,
     /// Plays video and audio backwards.
     pub reverse: bool,
     /// Holds a video at this many seconds into its file.
@@ -127,6 +130,7 @@ impl Default for Layer {
             effects: Vec::new(),
             speed: 1.0,
             reverse: false,
+            pace: Vec::new(),
             freeze: None,
             denoise: 0.0,
             duck: 0.0,
@@ -361,10 +365,18 @@ impl Layer {
         match &self.content {
             Content::Video { offset, .. } | Content::Audio { offset, .. } => {
                 let since = if self.reverse { self.end - t } else { t - self.start };
-                Some(self.freeze.unwrap_or(since * self.speed + offset).max(0.0))
+                Some(self.freeze.unwrap_or_else(|| self.reaches(*offset, since)).max(0.0))
             }
             _ => None,
         }
+    }
+    /// Where in its file the clip gets to from second `from` after `seconds` on the timeline.
+    pub fn reaches(&self, from: f32, seconds: f32) -> f32 {
+        pace::reaches(&self.pace, from, seconds * self.speed)
+    }
+    /// Seconds on the timeline that the file takes from `a` to `b`.
+    pub fn lasts(&self, a: f32, b: f32) -> f32 {
+        pace::lasts(&self.pace, a, b) / self.speed
     }
     /// The timeline row this layer is on.
     pub fn row(&self) -> u64 {
@@ -610,10 +622,13 @@ pub enum Ease {
     EaseInOut,
     Back,
     Hold,
+    /// The user's own curve: x and y of its two handles, as in a CSS cubic-bezier.
+    /// x is 0 to 1, y is -1 to 2.
+    Curve([f32; 4]),
 }
 
 impl Ease {
-    fn apply(self, t: f32) -> f32 {
+    pub fn apply(self, t: f32) -> f32 {
         match self {
             Ease::Linear => t,
             Ease::EaseIn => t * t * t,
@@ -624,6 +639,23 @@ impl Ease {
                 1.0 + 2.70158 * u * u * u + 1.70158 * u * u
             }
             Ease::Hold => 0.0,
+            Ease::Curve([x1, y1, x2, y2]) => {
+                let at = |a: f32, b: f32, u: f32| {
+                    let v = 1.0 - u;
+                    3.0 * v * v * u * a + 3.0 * v * u * u * b + u * u * u
+                };
+                // x only grows along the curve, so halving finds the place.
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..20 {
+                    let mid = (lo + hi) / 2.0;
+                    if at(x1, x2, mid) < t {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                at(y1, y2, (lo + hi) / 2.0)
+            }
         }
     }
 }

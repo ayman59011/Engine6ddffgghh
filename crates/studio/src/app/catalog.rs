@@ -145,6 +145,23 @@ pub fn shapes(side: f32, color: &str) -> Vec<(Content, &'static str)> {
     all
 }
 
+/// Ready changes of speed: part of the clip (0 to 1) and the speed there.
+pub fn paces() -> [(&'static str, &'static [(f32, f32)]); 5] {
+    [
+        (
+            t("بطيء في الوسط", "Slow in the middle"),
+            &[(0.0, 1.0), (0.3, 1.0), (0.42, 0.35), (0.58, 0.35), (0.7, 1.0), (1.0, 1.0)],
+        ),
+        (
+            t("سريع في الوسط", "Fast in the middle"),
+            &[(0.0, 1.0), (0.25, 1.0), (0.4, 3.0), (0.6, 3.0), (0.75, 1.0), (1.0, 1.0)],
+        ),
+        (t("لقطة البطل", "Hero moment"), &[(0.0, 2.5), (0.32, 2.5), (0.42, 0.4), (0.58, 0.4), (0.68, 2.5), (1.0, 2.5)]),
+        (t("يتسارع", "Speeds up"), &[(0.0, 0.5), (1.0, 2.5)]),
+        (t("يتباطأ", "Slows down"), &[(0.0, 2.5), (1.0, 0.5)]),
+    ]
+}
+
 pub fn ease(e: Ease) -> &'static str {
     match e {
         Ease::Linear => t("ثابتة", "Linear"),
@@ -153,6 +170,7 @@ pub fn ease(e: Ease) -> &'static str {
         Ease::EaseInOut => t("ناعمة", "Smooth"),
         Ease::Back => t("تتجاوز وترجع", "Overshoot"),
         Ease::Hold => t("قفزة", "Hold"),
+        Ease::Curve(_) => t("منحنى خاص", "My own curve"),
     }
 }
 

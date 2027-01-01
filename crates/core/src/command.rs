@@ -90,13 +90,19 @@ pub enum Command {
         id: u64,
         t: f32,
     },
-    /// Speed (0.25 to 4, video and audio only; the length changes with it), crop and fades.
+    /// Speed (0.25 to 4, video and audio only; the length changes with it and later clips on the row follow), crop and fades.
     SetClip {
         id: u64,
         speed: Option<f32>,
         crop: Option<Crop>,
         fade_in: Option<f32>,
         fade_out: Option<f32>,
+    },
+    /// Speed that changes inside a video or audio clip, for slow motion at the best moment.
+    /// 2 to 8 points in seconds of the file, in order; none for an even speed. The length changes with it.
+    SetPace {
+        id: u64,
+        points: Vec<Pace>,
     },
     /// Outline and shadow.
     SetStyle {
@@ -390,12 +396,13 @@ fn split(p: &mut Project, i: usize, t: f32) -> Result<u64, String> {
     first.track = first.row();
     let mut second = first.clone();
     second.id = id;
-    let (speed, end) = (first.speed, first.end);
+    let end = first.end;
     // Played backwards, the earlier part shows the later part of the file.
+    let whole = first.clone();
     let part = if first.reverse { &mut first.content } else { &mut second.content };
     let skip = if second.reverse { end - t } else { t - second.start };
     if let Content::Video { offset, .. } | Content::Audio { offset, .. } = part {
-        *offset += skip * speed;
+        *offset = whole.reaches(*offset, skip);
     }
     (second.start, second.fade_in, second.transition_in) = (t, 0.0, None);
     (first.end, first.fade_out, first.transition_out) = (t, 0.0, None);
@@ -406,6 +413,21 @@ fn split(p: &mut Project, i: usize, t: f32) -> Result<u64, String> {
 /// Moves layers on `row` that start at or after `from`.
 fn ripple(p: &mut Project, row: u64, from: f32, by: f32) {
     p.layers.iter_mut().filter(|l| l.row() == row && l.start >= from - 1e-3).for_each(|l| shift(l, by));
+}
+
+/// After layer `i` got longer or shorter: what followed it on its row still follows, and nothing is covered.
+fn follow(p: &mut Project, i: usize, old_end: f32) {
+    let (row, id, end) = (p.layers[i].row(), p.layers[i].id, p.layers[i].end);
+    let later = |l: &Layer| l.row() == row && l.id != id && l.start >= old_end - 1e-3;
+    let Some(next) = p.layers.iter().filter(|l| later(l)).map(|l| l.start).min_by(f32::total_cmp) else { return };
+    if next - old_end < 0.02 || end > next {
+        ripple(p, row, old_end, end - if next - old_end < 0.02 { old_end } else { next });
+        // The layer itself does not move, however short it is.
+        let l = &mut p.layers[i];
+        if (l.end - end).abs() > 1e-6 {
+            shift(l, end - l.end);
+        }
+    }
 }
 
 /// Applies one command. Returns the id of the layer it created, if any.
@@ -447,9 +469,9 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             {
                 // An edge cannot be dragged to before the file begins.
                 if l.reverse {
-                    e = e.min(l.end + offset / l.speed);
+                    e = e.min(l.end + l.lasts(0.0, *offset));
                 } else {
-                    s = s.max(l.start - offset / l.speed);
+                    s = s.max(l.start - l.lasts(0.0, *offset));
                 }
             }
             check_times(s, e)?;
@@ -461,9 +483,9 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 shift(l, s - l.start);
             } else if content.is_none() {
                 let delta = if l.reverse { l.end - e } else { s - l.start };
-                let speed = l.speed;
+                let whole = l.clone();
                 if let Content::Video { offset, .. } | Content::Audio { offset, .. } = &mut l.content {
-                    *offset = (*offset + delta * speed).max(0.0);
+                    *offset = whole.reaches(*offset, delta).max(0.0);
                 }
             }
             (l.start, l.end) = (s, e);
@@ -488,6 +510,13 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         Command::Keyframe { id, prop, t, value, ease } => {
             finite(t, "t")?;
             finite(value, "value")?;
+            if let Ease::Curve([x1, y1, x2, y2]) = ease {
+                if ![x1, x2].iter().all(|v| (0.0..=1.0).contains(v))
+                    || ![y1, y2].iter().all(|v| (-1.0..=2.0).contains(v))
+                {
+                    return Err("a curve's x is 0 to 1 and its y -1 to 2".into());
+                }
+            }
             let i = index_of(p, id)?;
             p.layers[i].track_mut(prop).set_key(Key { t: t.max(0.0), v: value, ease });
         }
@@ -531,6 +560,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 }
             }
             let l = &mut p.layers[i];
+            let old_end = l.end;
             if let Some(s) = speed {
                 l.end = l.start + (l.end - l.start) * l.speed / s;
                 l.speed = s;
@@ -538,6 +568,24 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             l.crop = crop.unwrap_or(l.crop);
             l.fade_in = fade_in.unwrap_or(l.fade_in);
             l.fade_out = fade_out.unwrap_or(l.fade_out);
+            if p.layers[i].end != old_end {
+                follow(p, i, old_end);
+            }
+        }
+        Command::SetPace { id, points } => {
+            let i = index_of(p, id)?;
+            pace::check(&points)?;
+            let l = &mut p.layers[i];
+            let (Content::Video { offset, .. } | Content::Audio { offset, .. }) = l.content else {
+                return Err("only video and audio have a speed".into());
+            };
+            let old_end = l.end;
+            let until = l.reaches(offset, l.end - l.start);
+            l.pace = points;
+            if l.freeze.is_none() {
+                l.end = l.start + l.lasts(offset, until);
+                follow(p, i, old_end);
+            }
         }
         Command::SetStyle { id, style } => {
             let i = index_of(p, id)?;
