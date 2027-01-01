@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 use studio_core::*;
-use studio_render::media;
+use studio_render::{media, sheets};
 
 pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     // A project opened by its file goes straight to the editor.
@@ -200,6 +200,8 @@ pub struct App {
     assistant: assistant::State,
     speech: speech::State,
     narration: narration::State,
+    /// A PDF to add, how many pages it has, and the first and last that are wanted.
+    sheets: Option<(PathBuf, usize, usize, usize)>,
     work: Option<work::Job>,
     /// How much shake to take out.
     smooth: u32,
@@ -314,6 +316,7 @@ impl App {
             assistant: assistant::State::default(),
             speech: speech::State::default(),
             narration: narration::State::default(),
+            sheets: None,
             work: None,
             smooth: studio_render::steady::USUAL,
             larger: studio_render::enlarge::Way { by: 2, clean: false },
@@ -699,7 +702,14 @@ impl App {
     }
 
     /// Lists files in the library. Returns those that can be used.
-    fn import(&mut self, paths: Vec<PathBuf>) -> Vec<String> {
+    fn import(&mut self, mut paths: Vec<PathBuf>) -> Vec<String> {
+        if let Some(i) = paths.iter().position(|p| facts::extension(p) == sheets::KIND) {
+            let pdf = paths.remove(i);
+            match sheets::Sheets::open(&pdf) {
+                Ok(s) => self.sheets = Some((pdf, s.count(), 1, s.count())),
+                Err(e) => self.fail(e),
+            }
+        }
         let known = |p: &PathBuf| {
             let kind = facts::extension(p);
             [media::IMAGES, media::VIDEOS, media::SOUNDS].iter().any(|k| k.contains(&kind.as_str()))

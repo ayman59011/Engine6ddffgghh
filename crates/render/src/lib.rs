@@ -15,6 +15,7 @@ mod particles;
 mod pdf;
 pub mod remove;
 mod shapes;
+pub mod sheets;
 mod sizes;
 mod space;
 pub mod steady;

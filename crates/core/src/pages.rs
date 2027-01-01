@@ -32,6 +32,22 @@ pub fn pixels_per_inch(width: u32, height: u32) -> f32 {
     paper.map_or(144.0, |p| long as f32 / p.2.max(p.3) * 25.4)
 }
 
+/// The canvas that stands for a page of a PDF with sides in points, 72 to an inch.
+pub fn canvas_for((width, height): (f32, f32)) -> (u32, u32) {
+    let near = |a: f32, b: f32| (a / 72.0 * 25.4 - b).abs() < 2.0;
+    for (w, h, across, down) in PAPERS {
+        if near(width, across) && near(height, down) {
+            return (w, h);
+        }
+        if near(width, down) && near(height, across) {
+            return (h, w);
+        }
+    }
+    let k = 2f32.min(MAX_SIDE as f32 / width.max(height));
+    let side = |v: f32| ((v * k).round() as u32).clamp(16, MAX_SIDE);
+    (side(width), side(height))
+}
+
 impl Project {
     fn shut(&mut self) -> Page {
         Page {

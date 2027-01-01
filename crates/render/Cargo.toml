@@ -14,6 +14,7 @@ rten = "0.28"
 rten-tensor = "0.28"
 unicode-normalization = "0.1"
 pdf-writer = "0.16.0"
+hayro = "0.10"
 
 [dev-dependencies]
 tiny-skia = "0.12"

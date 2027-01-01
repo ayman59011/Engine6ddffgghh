@@ -5,7 +5,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
-use crate::{follow, voice};
+use crate::{bring, follow, voice};
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +17,8 @@ enum Done {
     Path(follow::Found),
     /// Speech, the second it goes to, and whether its words are shown.
     Said(voice::Spoken, f32, bool),
+    /// Pages of a PDF.
+    Pages(bring::Brought),
 }
 
 #[derive(Default)]
@@ -54,6 +56,11 @@ impl App {
         self.work_on(0, name, ctx, move |p, base, tell| {
             voice::speak(p, base, &wish, tell).map(|s| Done::Said(s, at, subtitles))
         });
+    }
+
+    pub(super) fn start_bringing(&mut self, file: PathBuf, pages: std::ops::Range<usize>, ctx: egui::Context) {
+        let name = t("يجهّز صفحات PDF", "Reading the PDF");
+        self.work_on(0, name, ctx, move |p, base, tell| bring::pages(p, base, &file, pages, tell).map(Done::Pages));
     }
 
     fn work_on(
@@ -111,6 +118,7 @@ impl App {
                 return self.fail(e);
             }
             Ok(Done::Said(spoken, at, subtitles)) => return self.put_speech(&spoken, at, subtitles, same),
+            Ok(Done::Pages(brought)) => return self.put_pages(&brought, same),
             Ok(Done::Path(found)) => return self.go_along(&found, id, there),
             Ok(Done::File(made)) => there.and_then(|p| p.layer(id).and_then(|l| made.replace(l, self.store.dir()))),
         };
@@ -140,6 +148,21 @@ impl App {
         if self.change_all(commands).is_some() {
             self.flush();
             let text = t("أُضيف التعليق الصوتي عند المؤشر", "The speech was added at the playhead");
+            self.toast(Kind::Good, text, None);
+        }
+    }
+
+    fn put_pages(&mut self, brought: &bring::Brought, same: bool) {
+        if !same {
+            return self.note(t("تغيّر المشروع، فلم تُضف الصفحات", "The project changed, so the pages were not added"));
+        }
+        self.flush();
+        let commands = brought.commands(&self.project, self.store.dir());
+        if self.change_all(commands).is_some() {
+            self.flush();
+            self.selected.clear();
+            self.seek(0.0);
+            let text = t("أُضيفت الصفحات. اكتب وارسم فوقها", "The pages were added. Write and draw over them");
             self.toast(Kind::Good, text, None);
         }
     }

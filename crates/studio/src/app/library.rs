@@ -233,8 +233,11 @@ impl App {
         let about = Tip(t("إضافة ملفات", "Add files"), t("اختر ملفًا أو أكثر من جهازك", "Choose one or more files"), "");
         let (width, text) = (ui.available_width(), t("أضف ملفات", "Add files"));
         if button(ui, Some(icons::PLUS), text, true, width, about).clicked() {
-            let kinds: Vec<&str> =
-                if sounds { media::SOUNDS.to_vec() } else { [media::VIDEOS, media::IMAGES, media::SOUNDS].concat() };
+            let kinds: Vec<&str> = if sounds {
+                media::SOUNDS.to_vec()
+            } else {
+                [&media::VIDEOS[..], &media::IMAGES, &media::SOUNDS, &["pdf"]].concat()
+            };
             let files = rfd::FileDialog::new().add_filter(t("وسائط", "Media"), &kinds).pick_files();
             self.import(files.unwrap_or_default());
         }

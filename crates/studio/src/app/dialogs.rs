@@ -104,6 +104,12 @@ impl App {
                 self.speech.open = false;
             }
         }
+        if self.sheets.is_some() {
+            let head = t("إضافة ملف PDF", "Add a PDF");
+            if modal(ctx, "sheets", 440.0, head, |ui| self.sheets_page(ui)) {
+                self.sheets = None;
+            }
+        }
         if self.narration.open {
             let head = t("تعليق صوتي من نص", "Speech from text");
             if modal(ctx, "narration", 460.0, head, |ui| self.narration_page(ui)) {
@@ -276,6 +282,42 @@ impl App {
                 }
             }
         });
+    }
+
+    fn sheets_page(&mut self, ui: &mut Ui) {
+        let Some((file, count, from, to)) = &mut self.sheets else { return };
+        label(ui, &file.file_name().unwrap_or_default().to_string_lossy(), 14.0, TEXT);
+        if *count > 1 {
+            let text = if rtl() { format!("عدد صفحاته {count}") } else { format!("It has {count} pages") };
+            hint(ui, &text);
+            let numbers = |a: usize| (a..=*count).map(|n| (n, n.to_string())).collect::<Vec<_>>();
+            choose(ui, t("من صفحة", "From page"), from, &numbers(1));
+            *to = (*to).max(*from);
+            choose(ui, t("إلى صفحة", "To page"), to, &numbers(*from));
+        }
+        hint(
+            ui,
+            t(
+                "كل صفحة تصير صفحة في مشروعك، وتكتب وترسم فوقها. الكلام الذي فيها صورة، فلا يمكن تعديله",
+                "Every page becomes a page of your project, to write and draw over. Its own text is a picture and cannot be edited",
+            ),
+        );
+        ui.add_space(8.0);
+        let free = self.work.is_none();
+        let (width, mut go) = (ui.available_width(), false);
+        ui.add_enabled_ui(free, |ui| {
+            let about = Tip(
+                t("إضافة الصفحات", "Add the pages"),
+                t("تُضاف بعد الصفحة المفتوحة", "They go after the open page"),
+                "",
+            );
+            go = button(ui, Some(icons::PLUS), about.0, true, width, about).clicked();
+        });
+        if go {
+            if let Some((file, _, from, to)) = self.sheets.take() {
+                self.start_bringing(file, from - 1..to, ui.ctx().clone());
+            }
+        }
     }
 
     /// Whether a video gets every page, and how they follow each other.
