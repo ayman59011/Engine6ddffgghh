@@ -98,6 +98,8 @@ pub fn probe(path: &Path) -> Result<Info, String> {
     Ok(info)
 }
 
+const NO_FRAME: &str = "the video has no frame here";
+
 /// Reads one video's frames in order, restarting only to jump.
 struct Decoder {
     path: PathBuf,
@@ -151,7 +153,7 @@ impl Decoder {
             self.last = Some((self.next, pix));
             self.next += 1;
         }
-        self.last.as_ref().map(|(_, p)| p.clone()).ok_or_else(|| "the video has no frame here".into())
+        self.last.as_ref().map(|(_, p)| p.clone()).ok_or_else(|| NO_FRAME.into())
     }
 }
 
@@ -187,6 +189,21 @@ pub struct Media {
     sizes: HashMap<PathBuf, (u32, u32)>,
     videos: HashMap<u64, Decoder>,
     batches: HashMap<u64, Batch>,
+    /// The last frame of each file at a rate, once a clip went past it.
+    ends: HashMap<(PathBuf, u32), u64>,
+}
+
+/// Number of the last frame of a file that ends before frame `want`.
+fn last_frame(path: &Path, want: u64, fps: u32, size: (u32, u32)) -> Result<u64, String> {
+    let near = want.min(frame_number(probe(path)?.duration, fps));
+    // The sound can be longer than the picture, so it may take a few steps back.
+    for seconds in [1, 5, 30] {
+        let mut decoder = Decoder::start(path, fps, near.saturating_sub(seconds * fps as u64), size)?;
+        if decoder.read(want).is_ok() {
+            return decoder.last.as_ref().map(|l| l.0).ok_or_else(|| NO_FRAME.into());
+        }
+    }
+    Err(NO_FRAME.into())
 }
 
 fn scaled(v: u32, density: f32) -> u32 {
@@ -278,6 +295,36 @@ impl Media {
         size: (u32, u32),
         backwards: bool,
     ) -> Result<Pixmap, String> {
+        let file = (path.to_path_buf(), fps);
+        if let Some(end) = self.ends.get(&file) {
+            return self.decode(layer, path, want.min(*end), fps, size, backwards);
+        }
+        match self.decode(layer, path, want, fps, size, backwards) {
+            Err(e) if e == NO_FRAME => {
+                // The clip starts after the end of its file, where the last frame stays.
+                let end = last_frame(path, want, fps, size)?;
+                self.ends.insert(file, end);
+                self.decode(layer, path, want.min(end), fps, size, backwards)
+            }
+            other => {
+                let last = self.videos.get(&layer).filter(|_| !backwards).and_then(|d| d.last.as_ref()).map(|l| l.0);
+                if let Some(end) = last.filter(|l| other.is_ok() && *l < want) {
+                    self.ends.insert(file, end);
+                }
+                other
+            }
+        }
+    }
+
+    fn decode(
+        &mut self,
+        layer: u64,
+        path: &Path,
+        want: u64,
+        fps: u32,
+        size: (u32, u32),
+        backwards: bool,
+    ) -> Result<Pixmap, String> {
         if backwards {
             let of = (path.to_path_buf(), fps, size);
             let ready = self
@@ -300,7 +347,9 @@ impl Media {
                 && (d.last.as_ref().is_some_and(|l| l.0 == want) || (want >= d.next && want < d.next + fps as u64 * 2))
         });
         if !reuse {
-            self.videos.insert(layer, Decoder::start(path, fps, want, size)?);
+            // ffmpeg gives nothing when it starts on the very last frame.
+            let end = self.ends.get(&(path.to_path_buf(), fps)).map_or(u64::MAX, |e| e.saturating_sub(fps as u64 / 2));
+            self.videos.insert(layer, Decoder::start(path, fps, want.min(end), size)?);
         }
         self.videos.get_mut(&layer).ok_or("no decoder")?.read(want)
     }
