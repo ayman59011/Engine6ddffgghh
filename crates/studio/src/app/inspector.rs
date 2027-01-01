@@ -1,5 +1,5 @@
 //! Everything about the selected layer, or the project when nothing is selected.
-use super::lang::{rtl, t};
+use super::lang::{layer_name, rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, update, App};
@@ -74,7 +74,7 @@ impl App {
             let (icon, shade) = look_of(&l.content);
             ui.painter().rect_filled(rect, 6, shade);
             paint_icon(ui.painter(), rect.center(), icon, 16.0, TEXT);
-            let mut name = l.name.clone();
+            let mut name = layer_name(&l.name);
             let space = ui.available_width() - 64.0;
             ui.allocate_ui(egui::vec2(space, 34.0), |ui| {
                 let options = super::edit::Options { size: 13.0, ..Default::default() };

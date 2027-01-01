@@ -5,14 +5,43 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            test-${{ runner.os }}-
+      - run: choco install ffmpeg -y --no-progress
+      - run: cargo test --locked
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable
-      - run: choco install ffmpeg -y --no-progress
-      - run: cargo test --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            app-${{ runner.os }}-
       - run: cargo build --release --locked
       - name: The window opens
         shell: pwsh
@@ -24,8 +53,17 @@ jobs:
           Get-Content "$env:MOTION_STUDIO_HOME\error.log" -ErrorAction SilentlyContinue
           if ($app.HasExited) { throw "the app closed with code $($app.ExitCode)" }
           if ($app.MainWindowTitle -ne "Motion Studio") { throw "no window: '$($app.MainWindowTitle)'" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$env:RUNNER_TEMP\window.png")
           Stop-Process -Id $app.Id
       - uses: actions/upload-artifact@v4
         with:
           name: Motion-Studio-windows
           path: target/release/motion-studio.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window.png

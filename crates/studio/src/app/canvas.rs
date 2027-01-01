@@ -327,12 +327,7 @@ impl App {
         let t = self.time;
         let current = self.current().filter(|l| l.active(t) && !l.locked).cloned();
         let corners = current.as_ref().and_then(|l| self.corners(l, rect, fit));
-        let knob = corners.map(|c| {
-            let top = c[0].lerp(c[1], 0.5);
-            let middle = c[0].lerp(c[2], 0.5);
-            let up = (top - middle).normalized();
-            top + if up.is_finite() && up != Vec2::ZERO { up } else { vec2(0.0, -1.0) } * 24.0
-        });
+        let knob = corners.and_then(|c| turn_knob(c, painter.clip_rect())).map(|(_, k)| k);
         let grab_at = |p: Pos2| {
             let near = |q: Pos2| q.distance(p) < 10.0;
             if knob.is_some_and(near) {
@@ -408,10 +403,7 @@ impl App {
                 let dot = Rect::from_center_size(q, vec2(9.0, 9.0));
                 painter.rect(dot, 2, TEXT, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
             }
-            let top = c[0].lerp(c[1], 0.5);
-            let up = (top - c[0].lerp(c[2], 0.5)).normalized();
-            if up.is_finite() {
-                let knob = top + up * 24.0;
+            if let Some((top, knob)) = turn_knob(c, painter.clip_rect()) {
                 painter.line_segment([top, knob], Stroke::new(1.5, ACCENT));
                 painter.circle(knob, 8.0, TEXT, Stroke::new(1.5, ACCENT));
                 paint_icon(painter, knob, icons::ROTATE, 10.0, BACK);
@@ -486,4 +478,12 @@ impl App {
             Command::Keyframe { id: l.id, prop, t, value, ease }
         });
     }
+}
+
+/// The handle that turns a layer, and the edge it is tied to. Inside the layer when there is no room above it.
+fn turn_knob(c: [Pos2; 4], view: Rect) -> Option<(Pos2, Pos2)> {
+    let top = c[0].lerp(c[1], 0.5);
+    let up = (top - c[0].lerp(c[2], 0.5)).normalized() * 24.0;
+    let knob = if view.shrink(9.0).contains(top + up) { top + up } else { top - up };
+    (up.is_finite() && up != Vec2::ZERO).then_some((top, knob))
 }

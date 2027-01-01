@@ -1,5 +1,5 @@
 //! Clips in time. It runs from left to right in every language.
-use super::lang::t;
+use super::lang::{layer_name, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{icons, inspector::look_of, library::file_of, lock, update, App, Kind};
@@ -415,7 +415,7 @@ impl App {
 
         let name = match &l.content {
             Content::Text { text, .. } => text.replace('\n', " "),
-            _ => l.name.clone(),
+            _ => layer_name(&l.name),
         };
         let begin = bar.min.x.max(seen.min.x);
         if bar.max.x - begin > 34.0 {

@@ -152,6 +152,26 @@ pub fn explain(message: &str) -> String {
     }
 }
 
+/// A layer's name; the automatic ones, such as "Shape 4", in the language of the window.
+pub fn layer_name(name: &str) -> String {
+    let (kind, number) = name.split_once(' ').unwrap_or((name, ""));
+    let arabic = match kind {
+        "Rectangle" => "مستطيل",
+        "Ellipse" => "دائرة",
+        "Shape" => "شكل",
+        "Drawing" => "رسم",
+        "Text" => "نص",
+        "Image" => "صورة",
+        "Video" => "فيديو",
+        "Audio" => "صوت",
+        _ => return name.to_string(),
+    };
+    if !rtl() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return name.to_string();
+    }
+    format!("{arabic} {number}").trim_end().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
