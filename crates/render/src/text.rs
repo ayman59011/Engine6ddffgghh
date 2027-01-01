@@ -17,6 +17,8 @@ pub struct Text {
     fonts: FontSystem,
     cache: SwashCache,
     added: crate::fonts::Loaded,
+    /// The words of the text that was drawn last.
+    pub words: Vec<Word>,
 }
 
 impl Text {
@@ -25,7 +27,7 @@ impl Text {
         for font in BUILT_IN {
             fonts.db_mut().load_font_data(font.to_vec());
         }
-        Self { fonts, cache: SwashCache::new(), added: Default::default() }
+        Self { fonts, cache: SwashCache::new(), added: Default::default(), words: Vec::new() }
     }
 
     /// Draws the text with its letters up to byte `shown`; the size is that of the whole text.
@@ -69,6 +71,7 @@ impl Text {
         let height = buffer.layout_runs().count().max(1) as f32 * line;
         // Tight lines need more room at the top and bottom, where letters leave their line.
         let pad = (size * (0.25 + (1.7 - st.line_height).max(0.0) / 2.0)).ceil();
+        self.words = words_of(&buffer, pad);
         let mut pixmap = Pixmap::new((width + pad * 2.0) as u32, (height + pad * 2.0) as u32)?;
         let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
         let pixels = pixmap.pixels_mut();
@@ -97,6 +100,46 @@ impl Text {
         }
         Some(pixmap)
     }
+}
+
+/// A word and where it is in the picture of its text, in pixels: its left and right ends and its line.
+#[derive(Clone, Debug)]
+pub struct Word {
+    pub text: String,
+    pub left: f32,
+    pub right: f32,
+    pub line: f32,
+    /// The last of its line.
+    pub last: bool,
+}
+
+/// In the order in which they are read.
+fn words_of(buffer: &Buffer, pad: f32) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::new();
+    for run in buffer.layout_runs() {
+        let mut at = 0;
+        for text in run.text.split_whitespace() {
+            let start = at + run.text[at..].find(text).unwrap_or(0);
+            at = start + text.len();
+            let (mut left, mut right) = (f32::MAX, f32::MIN);
+            for g in run.glyphs.iter().filter(|g| g.start < at && g.end > start) {
+                (left, right) = (left.min(g.x), right.max(g.x + g.w));
+            }
+            if left < right {
+                out.push(Word {
+                    text: text.into(),
+                    left: left + pad,
+                    right: right + pad,
+                    line: run.line_y + pad,
+                    last: false,
+                });
+            }
+        }
+        if let Some(word) = out.last_mut() {
+            word.last = true;
+        }
+    }
+    out
 }
 
 /// Byte up to which the text shows when `part` of its reveal has passed.

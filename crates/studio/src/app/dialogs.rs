@@ -169,8 +169,8 @@ impl App {
             }
             "png" => t("الصورة الظاهرة الآن عند المؤشر", "The picture at the playhead"),
             "pdf" => t(
-                "يُحفظ كما يظهر تمامًا، فالكتابة فيه صورة لا تُنسخ. ألوانه RGB، وتحوّلها المطبعة إن احتاجت",
-                "Looks exactly as it does here; its text is a picture and cannot be copied. Colours are RGB",
+                "يُحفظ كما يظهر تمامًا، ويمكن تحديد كلامه ونسخه. ألوانه RGB، وتحوّلها المطبعة إن احتاجت",
+                "Looks exactly as it does here, and its words can be marked and copied. Colours are RGB",
             ),
             _ => t("صوت المشروع وحده", "Only the sound of the project"),
         };

@@ -85,3 +85,51 @@ fn pages_are_sharper_for_print() {
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
     let _ = std::fs::remove_dir_all(d);
 }
+
+#[test]
+fn words_of_a_pdf_can_be_copied_unless_they_are_hidden() {
+    let d = std::env::temp_dir().join(format!("studio-pdf-words-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let mut p = Project { width: 1000, height: 1000, background: "#ffffff".into(), ..Project::default() };
+    let add = |p: &mut Project, content: Content, y: f32| {
+        let layer = LayerSpec { content, y: Some(y), ..Default::default() };
+        apply(p, Command::AddLayer { layer }).unwrap().unwrap()
+    };
+    let text = |s: &str| Content::Text { text: s.into(), size: 50.0, color: "#112233".into(), font: String::new() };
+    add(&mut p, text("مرحبا بكم في العرض\nسنة 2024 كانت جميلة"), 150.0);
+    add(&mut p, text("Hello wide world"), 350.0);
+    let turned = add(&mut p, text("Turned around"), 600.0);
+    apply(&mut p, Command::Set { id: turned, prop: Prop::Rotation, value: 30.0 }).unwrap();
+    // Covered, in the colour of the page, and made unreadable.
+    add(&mut p, text("Secret"), 800.0);
+    add(&mut p, Content::Rect { width: 400.0, height: 90.0, color: "#000000".into(), radius: 0.0 }, 800.0);
+    add(&mut p, Content::Text { text: "Pale".into(), size: 50.0, color: "#ffffff".into(), font: String::new() }, 900.0);
+    let blurred = add(&mut p, text("Blurred"), 960.0);
+    let effects = vec![Effect::Pixelate { size: 20.0 }];
+    apply(&mut p, Command::SetEffects { id: blurred, effects }).unwrap();
+
+    let file = d.join("words.pdf");
+    export_pdf(&p, &d, &p.page_ids(), false, &file, &mut |_| true).unwrap();
+    if let Ok(run) = Run::new("pdftotext").args(["-layout", "-enc", "UTF-8"]).arg(&file).arg("-").output() {
+        let said = String::from_utf8(run.stdout).unwrap();
+        for words in ["مرحبا بكم في العرض", "جميلة", "2024", "Hello wide world", "Tur"] {
+            assert!(said.contains(words), "{words} is not in {said}");
+        }
+        for hidden in ["Secret", "Pale", "Blurred"] {
+            assert!(!said.contains(hidden), "{said}");
+        }
+        // Each word is where it is drawn.
+        let run = Run::new("pdftotext").arg("-bbox").arg(&file).arg("-").output().unwrap();
+        let boxes = String::from_utf8(run.stdout).unwrap();
+        let line = boxes.lines().find(|l| l.contains(">Hello<")).unwrap();
+        let side = |name: &str| -> f32 {
+            let from = line.find(name).unwrap() + name.len() + 2;
+            line[from..].split('"').next().unwrap().parse().unwrap()
+        };
+        // 144 pixels are an inch of 72 points. The line begins about 200 pixels left of the middle.
+        assert!((side("xMin") * 2.0 - 300.0).abs() < 40.0 && (side("yMin") * 2.0 - 320.0).abs() < 30.0, "{line}");
+    }
+    if std::env::var_os("KEEP").is_none() {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

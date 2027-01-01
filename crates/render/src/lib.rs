@@ -23,6 +23,7 @@ mod style;
 mod text;
 pub mod track;
 pub mod voice;
+mod words;
 
 pub use export::{export, hardware_encoder, Options};
 pub use film::{export_film, film_length, Film, Turn};
