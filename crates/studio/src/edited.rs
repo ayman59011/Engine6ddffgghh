@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use studio_core::{Command, Content, Cutout, Layer, Project};
 use studio_render::remove::{self, Mark};
-use studio_render::{cutout, media, steady};
+use studio_render::{cutout, enlarge, media, steady};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -12,6 +12,22 @@ pub enum Kind {
     People(f32),
     /// Without the thing that is marked as it is at this second of the project.
     Without(Mark, f32),
+    /// Larger and clearer.
+    Larger(enlarge::Way),
+}
+
+/// The seconds of its file, `length` seconds long, that are worked on for a layer.
+fn worked(l: &Layer, length: f32, larger: bool) -> (f32, f32) {
+    let (a, b) = span(l, length);
+    // A little more on both sides, so that the clip can still be stretched; less where every frame is slow.
+    let more = if larger { 0.5 } else { 2.0 };
+    ((a - more).max(0.0), (b + more).min(length))
+}
+
+/// How long enlarging a clip of a video takes, by what was measured of this computer and the video.
+pub fn time_to_enlarge(l: &Layer, (w, h, length): (u32, u32, f32), (speed, rate): (f32, f32)) -> f32 {
+    let (from, to) = worked(l, length, true);
+    enlarge::seconds(speed, w, h, (to - from) * rate)
 }
 
 /// A finished file with seconds `from` to `to` of `of`.
@@ -51,7 +67,8 @@ impl Made {
         }
         let path = self.path.strip_prefix(base).unwrap_or(&self.path).to_string_lossy().into_owned();
         Some(match &self.kind {
-            Kind::Steady(_) | Kind::Without(..) => Command::Relink { id: l.id, path, skipped: self.from },
+            Kind::Steady(_) | Kind::Without(..) => Command::Relink { id: l.id, path, skipped: self.from, larger: 1.0 },
+            Kind::Larger(way) => Command::Relink { id: l.id, path, skipped: self.from, larger: way.by as f32 },
             Kind::People(blur) => {
                 let cutout = Cutout {
                     path,
@@ -84,9 +101,7 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
         if info.duration > 0.0 {
             length = info.duration;
         }
-        let (a, b) = span(l, length);
-        // A little more on both sides, so that the clip can still be stretched.
-        (from, to) = ((a - 2.0).max(0.0), (b + 2.0).min(length));
+        (from, to) = worked(l, length, matches!(kind, Kind::Larger(_)));
         if to - from < 0.1 {
             return Err("this clip is too short".into());
         }
@@ -97,6 +112,7 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
         Kind::Steady(_) => ("steady", "mp4"),
         Kind::People(_) => ("people", if picture { "png" } else { "mp4" }),
         Kind::Without(..) => ("without", if picture { "png" } else { "mp4" }),
+        Kind::Larger(_) => ("larger", if picture { "png" } else { "mp4" }),
     };
     let name = |n: u32| folder.join(format!("{stem} {word} {n}.{kind_of_file}"));
     let out = (1..).map(name).find(|p| !p.exists()).ok_or("no free name")?;
@@ -108,6 +124,8 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
             let at = at.ok_or("the marked moment must be inside the clip")?.min(length);
             remove::video(&of, (from, to), at, mark, &out, tell)?;
         }
+        Kind::Larger(way) if picture => enlarge::picture(&of, *way, &out, tell)?,
+        Kind::Larger(way) => enlarge::video(&of, (from, to), *way, &out, tell)?,
         Kind::People(_) if picture => cutout::picture(&of, &out)?,
         Kind::People(_) => cutout::video(&of, from, to, &out, tell)?,
     }

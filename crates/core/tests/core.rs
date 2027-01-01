@@ -312,7 +312,7 @@ fn another_version_of_a_file_shows_the_same_moments() {
     let points = vec![Pace { at: 5.0, speed: 1.0 }, Pace { at: 7.0, speed: 0.5 }];
     apply(&mut p, Command::SetPace { id: b, points }).unwrap();
     let before = p.layer(b).unwrap().clone();
-    apply(&mut p, Command::Relink { id: b, path: "b.mp4".into(), skipped: 3.0 }).unwrap();
+    apply(&mut p, Command::Relink { id: b, path: "b.mp4".into(), skipped: 3.0, larger: 1.0 }).unwrap();
     let after = p.layer(b).unwrap();
     assert_eq!((after.start, after.end), (before.start, before.end));
     for t in [4.0, 6.0, 8.5] {
@@ -406,12 +406,12 @@ fn another_version_of_a_picture_keeps_what_was_done_to_it() {
         apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } }).unwrap().unwrap();
     let wipe = Wipe { points: vec![[0.1, 0.1], [0.2, 0.2]], width: 0.1, soft: 0.0, restore: false };
     apply(&mut p, Command::SetErased { id, erased: vec![wipe] }).unwrap();
-    apply(&mut p, Command::Relink { id, path: "edited/a.png".into(), skipped: 0.0 }).unwrap();
+    apply(&mut p, Command::Relink { id, path: "edited/a.png".into(), skipped: 0.0, larger: 1.0 }).unwrap();
     assert_eq!(p.layers[0].content, Content::Image { path: "edited/a.png".into() });
     assert!(p.layers[0].erased.len() == 1 && p.media.contains(&"edited/a.png".to_string()));
     let text = Command::AddLayer { layer: LayerSpec::default() };
     let id = apply(&mut p, text).unwrap().unwrap();
-    assert!(apply(&mut p, Command::Relink { id, path: "b.png".into(), skipped: 0.0 }).is_err());
+    assert!(apply(&mut p, Command::Relink { id, path: "b.png".into(), skipped: 0.0, larger: 1.0 }).is_err());
 }
 
 #[test]
@@ -530,4 +530,24 @@ fn a_still_page_is_shown_when_everything_is_there() {
     assert_eq!(pages::pixels_per_inch(1240, 1754).round(), 150.0);
     assert_eq!(pages::pixels_per_inch(1754, 1240).round(), 150.0);
     assert_eq!(pages::pixels_per_inch(1004, 650).round(), 300.0);
+}
+
+#[test]
+fn a_larger_version_keeps_its_size_on_the_canvas() {
+    let mut p = Project { duration: 20.0, ..Project::default() };
+    let id = video(&mut p, 0.0, 9.0);
+    let cutout = Cutout { path: "who.mp4".into(), from: 2.0, to: 9.0, blur: 10.0, edge: 0.0 };
+    apply(&mut p, Command::SetCutout { id, cutout: Some(cutout) }).unwrap();
+    apply(&mut p, Command::SetEffects { id, effects: vec![Effect::Blur { radius: 6.0 }] }).unwrap();
+    let scale = p.layer(id).unwrap().scale.value;
+    let old = serde_json::json!({ "op": "relink", "id": id, "path": "b.mp4", "skipped": 0.0 });
+    assert!(matches!(serde_json::from_value(old), Ok(Command::Relink { larger: 1.0, .. })));
+    apply(&mut p, Command::Relink { id, path: "b.mp4".into(), skipped: 1.5, larger: 2.0 }).unwrap();
+    let l = p.layer(id).unwrap();
+    assert_eq!(l.scale.value, scale / 2.0);
+    assert_eq!(l.effects, [Effect::Blur { radius: 12.0 }]);
+    let c = l.cutout.as_ref().unwrap();
+    assert_eq!((c.from, c.to, c.blur), (0.5, 7.5, 20.0));
+    let none = Command::Relink { id, path: "c.mp4".into(), skipped: 0.0, larger: 0.0 };
+    assert!(apply(&mut p, none).is_err());
 }

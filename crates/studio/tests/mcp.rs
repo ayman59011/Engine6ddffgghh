@@ -21,6 +21,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
             "cut_out_people",
             "cut_to_beat",
             "edit",
+            "enlarge",
             "export",
             "get_project",
             "new_project",
@@ -85,6 +86,21 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
         data.windows(9).filter(|w| *w == b"/MediaBox").count()
     };
     assert_eq!((count("slides.pdf"), count("one.pdf")), (2, 1));
+
+    // A picture gets more pixels and keeps its size on the canvas.
+    let edit = json!({ "commands": [{ "op": "add_layer", "layer": {
+        "content": { "type": "image", "path": "exports/out 100x100.png" }, "scale": 2.0 } }] });
+    let (failed, answer) = call("edit", edit).await;
+    assert!(!failed, "{answer}");
+    let made: Value = serde_json::from_str(answer[0]["text"].as_str().unwrap()).unwrap();
+    let id = &made["created_ids"][0];
+    let (failed, answer) = call("enlarge", json!({ "id": id })).await;
+    assert!(!failed, "{answer}");
+    let (_, answer) = call("get_project", json!({})).await;
+    let now: Value = serde_json::from_str(answer[0]["text"].as_str().unwrap()).unwrap();
+    let text = now.to_string();
+    assert!(text.contains("out 100x100 larger 1.png"), "{text}");
+    assert!(call("enlarge", json!({ "id": id, "times": 3 })).await.0);
 
     // Mistakes come back as errors the model can read, and nothing escapes the folder.
     assert!(call("edit", json!({ "commands": [{ "op": "remove_layer", "id": 999 }] })).await.0);

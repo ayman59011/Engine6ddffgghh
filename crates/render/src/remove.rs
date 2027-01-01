@@ -135,12 +135,13 @@ impl Way {
 /// A frame as three pictures, one after another: brightness and two of colour.
 type Frame = Vec<u8>;
 
-struct Clip<'a> {
-    file: &'a Path,
-    from: f32,
-    length: f32,
-    w: usize,
-    h: usize,
+/// A part of a video file, and the size in which its frames are read.
+pub(crate) struct Clip<'a> {
+    pub file: &'a Path,
+    pub from: f32,
+    pub length: f32,
+    pub w: usize,
+    pub h: usize,
 }
 
 impl Clip<'_> {
@@ -563,7 +564,10 @@ pub fn video(
         }
     }
     let cover = Cover::new(&clip, &path, &plate, &marked, &never);
-    write(&clip, &cover, out, &mut |p| tell(0.5 + 0.5 * p))
+    write_frames(&clip, out, (w, h), &mut |p| tell(0.5 + 0.5 * p), &mut |t, frame, _| {
+        cover.paint(t, frame);
+        Ok(())
+    })
 }
 
 fn one_frame(clip: &Clip, at: f32) -> Result<Frame, String> {
@@ -574,13 +578,24 @@ fn one_frame(clip: &Clip, at: f32) -> Result<Frame, String> {
     read.map(|()| data).map_err(|_| "the video has no frame here".into())
 }
 
-fn write(clip: &Clip, cover: &Cover, out: &Path, tell: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
+/// Changes one frame at a moment of the file. The last argument tells how much of this frame is done and
+/// whether to go on.
+type Change<'a> = &'a mut dyn FnMut(f32, &mut Frame, &mut dyn FnMut(f32) -> bool) -> Result<(), String>;
+
+/// Writes a clip with every frame changed, which then have the size `large`, and with its sound.
+pub(crate) fn write_frames(
+    clip: &Clip,
+    out: &Path,
+    large: (usize, usize),
+    tell: &mut dyn FnMut(f32) -> bool,
+    change: Change,
+) -> Result<(), String> {
     std::fs::create_dir_all(out.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
     let part = out.with_extension("part.mp4");
     let look = media::look(clip.file);
     let mut reader = clip.reader(clip.from, clip.length, &format!("fps={}", look.rate))?;
     let mut c = media::tool("ffmpeg");
-    c.args(["-v", "quiet", "-y", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-s", &format!("{}x{}", clip.w, clip.h)])
+    c.args(["-v", "quiet", "-y", "-f", "rawvideo", "-pix_fmt", "yuv444p", "-s", &format!("{}x{}", large.0, large.1)])
         .args(["-r", &look.rate, "-i", "pipe:0", "-protocol_whitelist", "file,pipe"])
         .args(["-ss", &clip.from.to_string(), "-t", &clip.length.to_string(), "-i"])
         .arg(media::input(clip.file))
@@ -602,10 +617,15 @@ fn write(clip: &Clip, cover: &Cover, out: &Path, tell: &mut dyn FnMut(f32) -> bo
     let result = (|| {
         let mut frames = reader.stdout.take().ok_or("no video output")?;
         let mut to = writer.stdin.take().ok_or("no input")?;
-        let mut frame = vec![0; clip.w * clip.h * 3];
+        let size = clip.w * clip.h * 3;
+        let mut frame = vec![0; size];
         let mut done = 0;
-        while frames.read_exact(&mut frame).is_ok() {
-            cover.paint(clip.from + done as f32 / rate, &mut frame);
+        while {
+            frame.resize(size, 0);
+            frames.read_exact(&mut frame).is_ok()
+        } {
+            let part = |p: f32| ((done as f32 + p) / total).min(1.0);
+            change(clip.from + done as f32 / rate, &mut frame, &mut |p| tell(part(p)))?;
             to.write_all(&frame).map_err(|e| e.to_string())?;
             done += 1;
             if !tell((done as f32 / total).min(1.0)) {

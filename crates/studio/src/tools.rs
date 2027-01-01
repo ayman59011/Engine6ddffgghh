@@ -168,6 +168,22 @@ struct Without {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Enlarge {
+    /// A picture or video layer.
+    id: u64,
+    /// 2 or 4 times as wide and high. 2 stays closer to the original.
+    #[serde(default = "twice")]
+    times: u32,
+    /// Also take away the marks of strong compression, and with them some of the fine texture.
+    #[serde(default)]
+    clean: bool,
+}
+
+fn twice() -> u32 {
+    2
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct New {
     /// Letters, digits, spaces, '-' and '_'.
     name: String,
@@ -215,6 +231,13 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "Remove something from a picture or video clip and fill its place. In a video the camera must stand \
              still; the thing may move. Suits plain backgrounds such as sky, walls and grass. Takes a while for \
              a video. Check the result with preview, and undo it if it left traces.",
+        ),
+        tool::<Enlarge>(
+            "enlarge",
+            "Raise the resolution of a small picture or video layer, up to 50 megapixels or 4K. Its size on the \
+             canvas stays the same. It helps where the layer is shown larger than its own pixels. The added detail \
+             is a guess: say so when there are faces or writing. A picture takes seconds to minutes; a video takes \
+             seconds for every frame, so ask the user before enlarging one, and only short clips are accepted.",
         ),
         tool::<Export>(
             "export",
@@ -319,10 +342,17 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             store.edit(vec![command])?;
             text(json!({ "clips_on_a_beat": met }))
         }
-        "steady" | "cut_out_people" | "remove_object" => {
+        "steady" | "cut_out_people" | "remove_object" | "enlarge" => {
             let (id, kind) = if name == "steady" {
                 let args: Steady = read(args)?;
                 (args.id, edited::Kind::Steady(args.smooth.clamp(1, 200)))
+            } else if name == "enlarge" {
+                let args: Enlarge = read(args)?;
+                if ![2, 4].contains(&args.times) {
+                    return Err("times must be 2 or 4".into());
+                }
+                let way = studio_render::enlarge::Way { by: args.times, clean: args.clean };
+                (args.id, edited::Kind::Larger(way))
             } else if name == "remove_object" {
                 let args: Without = read(args)?;
                 let fine = |v: &f32| (-1.0..=2.0).contains(v);

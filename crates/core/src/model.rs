@@ -474,6 +474,44 @@ pub struct Crop {
 }
 
 impl Layer {
+    /// Keeps the look on the canvas when its picture becomes `k` times as wide: everything that counts in
+    /// pixels of the picture changes with it.
+    pub(crate) fn rescale(&mut self, k: f32) {
+        if k == 1.0 {
+            return;
+        }
+        self.scale.value /= k;
+        self.scale.keys.iter_mut().for_each(|key| key.v /= k);
+        let s = self.style.scaled(k);
+        self.style = Style {
+            outline: s.outline.min(100.0),
+            shadow_x: s.shadow_x.clamp(-500.0, 500.0),
+            shadow_y: s.shadow_y.clamp(-500.0, 500.0),
+            shadow_blur: s.shadow_blur.min(100.0),
+            ..s
+        };
+        if let Some(m) = &mut self.mask {
+            m.feather *= k;
+        }
+        if let Some(o) = &mut self.outline {
+            o.feather = (o.feather * k).min(500.0);
+        }
+        if let Some(c) = &mut self.cutout {
+            c.blur = (c.blur * k).min(100.0);
+        }
+        if let Some(m) = self.motion.as_mut().filter(|m| matches!(m.kind, MotionKind::Shake | MotionKind::Float)) {
+            m.amount = (m.amount / k).min(1.0);
+        }
+        for e in &mut self.effects {
+            match e {
+                Effect::Blur { radius } | Effect::Glow { radius, .. } => *radius *= k,
+                Effect::Pixelate { size } => *size *= k,
+                Effect::RgbSplit { amount } => *amount *= k,
+                _ => {}
+            }
+        }
+    }
+
     pub fn active(&self, t: f32) -> bool {
         self.visible && t >= self.start && t < self.end
     }

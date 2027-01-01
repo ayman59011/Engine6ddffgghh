@@ -3,6 +3,7 @@ pub mod audio;
 pub mod beats;
 pub mod cutout;
 mod effects;
+pub mod enlarge;
 mod export;
 mod fill;
 pub mod fonts;

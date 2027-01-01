@@ -5,6 +5,8 @@ use super::widgets::*;
 use super::{catalog, icons, library, lock, update, App};
 use crate::{edited, facts::Facts, files};
 use eframe::egui::{self, Id, Ui};
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use studio_core::*;
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -100,6 +102,25 @@ fn key_row(
         let key = here.map_or(fresh, |k| Key { v: value / unit, ..k });
         changed.then_some(Turn::Value(value / unit, (!track.keys.is_empty()).then_some(key)))
     })
+}
+
+/// How long enlarging a clip will take, or that it is too long to begin.
+fn time_text(seconds: f32, worth: bool) -> String {
+    let minutes = (seconds / 60.0).ceil() as u32;
+    let long = match (minutes, rtl()) {
+        (..=1, true) => "أقل من دقيقة".to_string(),
+        (..=1, false) => "less than a minute".to_string(),
+        (..=120, true) => format!("نحو {minutes} دقيقة"),
+        (..=120, false) => format!("about {minutes} minutes"),
+        (_, true) => format!("نحو {} ساعات", minutes.div_ceil(60)),
+        (_, false) => format!("about {} hours", minutes.div_ceil(60)),
+    };
+    match (worth, rtl()) {
+        (true, true) => format!("الوقت المتوقع لهذا المقطع: {long}"),
+        (true, false) => format!("Expected time for this clip: {long}"),
+        (false, true) => format!("يحتاج هذا المقطع {long} على جهازك. قصّره أولًا"),
+        (false, false) => format!("This clip would take {long} on this computer. Cut it shorter first"),
+    }
 }
 
 impl App {
@@ -246,6 +267,9 @@ impl App {
         }
         if matches!(l.content, Content::Video { .. }) && l.freeze.is_none() {
             self.shake(ui, l);
+        }
+        if matches!(l.content, Content::Video { .. } | Content::Image { .. }) {
+            self.enlarge(ui, l);
         }
         if matches!(l.content, Content::Audio { .. }) {
             self.fades(ui, l);
@@ -687,6 +711,100 @@ impl App {
                 }
             });
         });
+    }
+
+    /// More pixels for a small picture or video.
+    fn enlarge(&mut self, ui: &mut Ui, l: &Layer) {
+        use studio_render::enlarge;
+        section(ui, t("رفع الدقة", "Higher resolution"), false, |ui| {
+            hint(
+                ui,
+                t(
+                    "يجعل الصورة الصغيرة أكبر وأوضح على جهازك. التفاصيل المضافة مُقدَّرة وليست حقيقية، خصوصًا في الوجوه والكتابة",
+                    "Makes a small picture larger and clearer, on this computer. The added detail is a guess, not real, above all in faces and writing",
+                ),
+            );
+            let Some(file) = library::file_of(l).map(|p| self.store.dir().join(p)) else { return };
+            let Some(f) = self.thumbs.facts(&file).filter(|f| f.width > 0) else { return };
+            let video = matches!(l.content, Content::Video { .. });
+            segmented(ui, &mut self.larger.by, &[(2, "2×"), (4, "4×")]);
+            switch(ui, t("تنظيف آثار الضغط", "Clean compression marks"), &mut self.larger.clean);
+            let by = self.larger.by;
+            let fits = enlarge::fits(f.width, f.height, by, video);
+            let sizes = format!("{}×{} ← {}×{}", f.width * by, f.height * by, f.width, f.height);
+            let sizes = if rtl() {
+                sizes
+            } else {
+                format!("{}×{} → {}×{}", f.width, f.height, f.width * by, f.height * by)
+            };
+            label(ui, &sizes, 12.5, WEAK);
+            let mut ready = fits;
+            if !fits {
+                let text = if video {
+                    t(
+                        "الناتج أكبر من 4K. جرّب 2× أو فيديو أصغر",
+                        "The result is larger than 4K. Try 2× or a smaller video",
+                    )
+                } else {
+                    t("الناتج أكبر من 50 ميغابكسل", "The result is larger than 50 megapixels")
+                };
+                hint(ui, text);
+            } else if video {
+                match self.timing(&file, ui.ctx()) {
+                    None => {
+                        ready = false;
+                        hint(ui, t("أقيس سرعة جهازك…", "Measuring this computer…"));
+                    }
+                    Some(None) => {}
+                    Some(Some(timing)) => {
+                        let seconds = edited::time_to_enlarge(l, (f.width, f.height, f.seconds), timing);
+                        ready = enlarge::worth(seconds);
+                        hint(ui, &time_text(seconds, ready));
+                    }
+                }
+            }
+            let most = l.scale.keys.iter().map(|k| k.v.abs()).fold(l.scale.value.abs(), f32::max);
+            if fits && most <= 1.0 {
+                hint(
+                    ui,
+                    t(
+                        "ملفك فيه بكسلات تكفي حجمه الحالي على الإطار. سترى الفرق إذا كبّرته أو صدّرت بدقة أعلى",
+                        "The file already has enough pixels for its size here. It helps if you enlarge the layer or export larger",
+                    ),
+                );
+            }
+            ui.add_enabled_ui(ready && self.work.is_none(), |ui| {
+                let about = Tip(
+                    t("رفع الدقة", "Higher resolution"),
+                    t(
+                        "يعمل في الخلفية. ملفك الأصلي باقٍ، وحجم المقطع على الإطار لا يتغير",
+                        "Works in the background. Your file is kept, and the size in the frame stays the same",
+                    ),
+                    "",
+                );
+                let (width, text) = (ui.available_width(), t("ارفع الدقة", "Raise the resolution"));
+                if button(ui, Some(icons::ZOOM_IN), text, false, width, about).clicked() {
+                    let name = t("يرفع الدقة", "Enlarging");
+                    self.start_work(l.id, edited::Kind::Larger(self.larger), name, ui.ctx().clone());
+                }
+            });
+        });
+    }
+
+    /// What was measured to tell how long a video takes; None while that is still going on.
+    fn timing(&mut self, file: &Path, ctx: &egui::Context) -> Option<Option<(f32, f32)>> {
+        if let Some(found) = self.timing.get(file) {
+            return found.get().copied();
+        }
+        let found = Arc::new(OnceLock::new());
+        self.timing.insert(file.to_path_buf(), found.clone());
+        let (file, ctx) = (file.to_path_buf(), ctx.clone());
+        std::thread::spawn(move || {
+            let speed = studio_render::enlarge::speed().ok();
+            let _ = found.set(speed.map(|s| (s, studio_render::enlarge::rate(&file))));
+            ctx.request_repaint();
+        });
+        None
     }
 
     /// What is behind the people in a picture or video: taken out, or blurred.

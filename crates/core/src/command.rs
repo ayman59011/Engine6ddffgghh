@@ -220,10 +220,13 @@ pub enum Command {
     },
     /// Shows another file in place of a picture, video or sound: the same one after some work on it.
     /// `skipped` is how many seconds of the old file are missing at the start of the new one, 0 for a picture.
+    /// `larger` is how many times as wide the new one is; the layer keeps its size on the canvas.
     Relink {
         id: u64,
         path: String,
         skipped: f32,
+        #[serde(default = "same")]
+        larger: f32,
     },
     /// Changes how a person is cut out, or puts the background back with null.
     /// The grey file itself is made by the cut_out_people tool.
@@ -323,6 +326,10 @@ pub enum Command {
         /// Where to insert it, in seconds. Leave out to replace every layer.
         at: Option<f32>,
     },
+}
+
+fn same() -> f32 {
+    1.0
 }
 
 fn finite(v: f32, what: &str) -> Result<f32, String> {
@@ -927,8 +934,11 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             p.layers.insert(0, sound);
             return Ok(Some(new));
         }
-        Command::Relink { id, path, skipped } => {
+        Command::Relink { id, path, skipped, larger } => {
             finite(skipped, "skipped")?;
+            if !(0.1..=10.0).contains(&larger) {
+                return Err("larger must be 0.1 to 10".into());
+            }
             let i = index_of(p, id)?;
             let l = &mut p.layers[i];
             if path.is_empty() {
@@ -941,6 +951,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 }
                 Content::Image { path: old } => {
                     old.clone_from(&path);
+                    l.rescale(larger);
                     add_media(p, path);
                     return Ok(None);
                 }
@@ -948,8 +959,13 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             l.pace.iter_mut().for_each(|p| p.at -= skipped);
             l.freeze = l.freeze.map(|f| (f - skipped).max(0.0));
-            // It belongs to the old file.
-            l.cutout = None;
+            l.rescale(larger);
+            match &mut l.cutout {
+                // The same moments and places, only finer.
+                Some(c) if larger != 1.0 => (c.from, c.to) = (c.from - skipped, c.to - skipped),
+                // It belongs to the old file.
+                c => *c = None,
+            }
             add_media(p, path);
         }
         Command::SetCutout { id, cutout } => {

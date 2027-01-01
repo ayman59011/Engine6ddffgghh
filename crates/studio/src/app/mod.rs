@@ -27,7 +27,7 @@ use eframe::egui;
 use lang::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime};
 use studio_core::*;
 use studio_render::media;
@@ -201,6 +201,9 @@ pub struct App {
     work: Option<work::Job>,
     /// How much shake to take out.
     smooth: u32,
+    larger: studio_render::enlarge::Way,
+    /// The speed of enlarging on this computer and the frame rate, for each video that was asked about.
+    timing: HashMap<PathBuf, Timing>,
     /// Fonts to choose from besides the built-in ones: added by the user, then installed on the computer.
     fonts: Arc<Mutex<(Vec<String>, Vec<String>)>>,
 }
@@ -220,6 +223,9 @@ type Beats = Arc<Mutex<Option<Result<Vec<f32>, String>>>>;
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// Two measured numbers, once they are there; None in it if they could not be had.
+type Timing = Arc<OnceLock<Option<(f32, f32)>>>;
 
 /// Changes that come many times during a drag. The last one with the same key replaces the others.
 fn repeats(c: &Command) -> Option<String> {
@@ -306,6 +312,8 @@ impl App {
             speech: speech::State::default(),
             work: None,
             smooth: studio_render::steady::USUAL,
+            larger: studio_render::enlarge::Way { by: 2, clean: false },
+            timing: HashMap::new(),
             fonts: Arc::default(),
             store,
         };
