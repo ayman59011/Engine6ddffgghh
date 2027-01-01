@@ -68,6 +68,9 @@ pub struct Layer {
     pub track: u64,
     /// Layers with the same number, other than 0, are selected and moved together.
     pub group: u64,
+    /// The video layer with something in it that this layer goes along with, or 0. Its place and size then
+    /// change as one path.
+    pub follows: u64,
     /// Protected from changes in the window.
     pub locked: bool,
     pub muted: bool,
@@ -127,6 +130,7 @@ impl Default for Layer {
             visible: true,
             track: 0,
             group: 0,
+            follows: 0,
             locked: false,
             muted: false,
             x: Track::fixed(0.0),
@@ -754,12 +758,13 @@ impl Ease {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Key {
     /// Seconds on the project timeline.
     pub t: f32,
     pub v: f32,
     /// Shapes the movement from this key to the next.
+    #[serde(default)]
     pub ease: Ease,
 }
 

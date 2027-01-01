@@ -10,6 +10,7 @@ mod current;
 mod edited;
 mod facts;
 mod files;
+mod follow;
 mod mcp;
 mod report;
 mod rhythm;

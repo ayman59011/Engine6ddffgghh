@@ -210,6 +210,7 @@ fn repeats(c: &Command) -> Option<String> {
     match c {
         Command::Set { id, prop, .. } => Some(format!("{kind:?}{id}{prop:?}")),
         Command::Keyframe { id, prop, t, .. } => Some(format!("{kind:?}{id}{prop:?}{t}")),
+        Command::SetKeyframes { id, prop, .. } => Some(format!("{kind:?}{id}{prop:?}")),
         Command::UpdateLayer { id, .. }
         | Command::SetEffects { id, .. }
         | Command::SetClip { id, .. }
@@ -227,6 +228,18 @@ fn repeats(c: &Command) -> Option<String> {
         Command::SetCanvas { .. } => Some(format!("{kind:?}")),
         _ => None,
     }
+}
+
+/// For a layer that goes along with something: gives a property this value at `t` by moving its whole path.
+fn shift_path(l: &Layer, prop: Prop, t: f32, value: f32) -> Option<Command> {
+    let track = l.track(prop);
+    if l.follows == 0 || track.keys.len() < 2 || !matches!(prop, Prop::X | Prop::Y | Prop::Scale) {
+        return None;
+    }
+    let now = track.at(t);
+    let change = |v: f32| if prop == Prop::Scale { v * value / now.max(1e-4) } else { v + value - now };
+    let keys = track.keys.iter().map(|k| studio_core::Key { v: change(k.v), ..*k }).collect();
+    Some(Command::SetKeyframes { id: l.id, prop, keys })
 }
 
 /// An update that changes nothing yet.

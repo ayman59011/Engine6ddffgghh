@@ -28,6 +28,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
             "redo",
             "remove_silences",
             "steady",
+            "track",
             "undo"
         ]
     );

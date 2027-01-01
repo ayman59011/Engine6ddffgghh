@@ -287,6 +287,10 @@ impl App {
             }
             if number(ui, name, &mut value, lo..=hi, usual, sign) {
                 let value = value / unit;
+                if let Some(whole) = super::shift_path(l, prop, now, value) {
+                    self.change(whole);
+                    return;
+                }
                 self.change(if track.keys.is_empty() {
                     Command::Set { id: l.id, prop, value }
                 } else {
@@ -727,6 +731,33 @@ impl App {
     }
 
     fn motion(&mut self, ui: &mut Ui, l: &Layer) {
+        if l.follows != 0 {
+            section(ui, t("يتبع عنصرًا", "Following something"), true, |ui| {
+                hint(
+                    ui,
+                    t("اسحبه على الصورة لتغيّر مكانه طوال المسار", "Drag it on the picture to move its whole path"),
+                );
+                let about = Tip(
+                    t("فك التتبع", "Stop following"),
+                    t(
+                        "تبقى مفاتيح الحركة، وتعدّل كل مفتاح وحده",
+                        "The keyframes stay, and each can be changed by itself",
+                    ),
+                    "",
+                );
+                let width = ui.available_width();
+                if button(ui, Some(icons::TARGET), t("فك التتبع", "Stop following"), false, width, about).clicked()
+                {
+                    self.change(Command::Follow { id: l.id, of: None });
+                }
+            });
+        }
+        // On top while it is being set up, where nothing has to be scrolled.
+        let (video, marking) =
+            (matches!(l.content, Content::Video { .. }), self.hand.tool == super::hand::Tool::Target);
+        if video && marking {
+            section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
+        }
         section(ui, t("الانتقالات", "Transitions"), true, |ui| {
             let (mut a, mut b) = (l.transition_in, l.transition_out);
             let changed =
@@ -754,6 +785,9 @@ impl App {
                 self.change(Command::SetMotion { id: l.id, motion: kind.map(|_| m) });
             }
         });
+        if video && !marking {
+            section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
+        }
         section(ui, t("مفاتيح الحركة", "Keyframes"), true, |ui| {
             let count: usize = Prop::ALL.iter().map(|p| l.track(*p).keys.len()).sum();
             if count == 0 {

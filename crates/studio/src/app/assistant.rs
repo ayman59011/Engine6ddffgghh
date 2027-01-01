@@ -128,6 +128,7 @@ fn step(name: &str, args: &serde_json::Value) -> (char, String) {
         ),
         "steady" => plain(icons::VIDEO, t("يثبّت الاهتزاز", "Taking out the shake")),
         "cut_out_people" => plain(icons::USER, t("يقصّ الأشخاص", "Cutting out people")),
+        "track" => plain(icons::TARGET, t("يتتبّع عنصرًا", "Following something")),
         "cut_to_beat" => plain(icons::BEAT, t("يرتّب اللقطات على الإيقاع", "Cutting to the beat")),
         "remove_silences" => plain(icons::CUT_SILENCE, t("يحذف السكتات", "Removing silences")),
         "export" => {

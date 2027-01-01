@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, rhythm, speech};
+use crate::{current, edited, facts, files, follow, rhythm, speech};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -125,6 +125,26 @@ fn usual() -> u32 {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Track {
+    /// A video layer.
+    id: u64,
+    /// A moment when the thing is clearly seen, in seconds on the project timeline.
+    t: f32,
+    /// A close box around the thing at that moment: its left and top edge, width and height, as fractions
+    /// of the clip's whole picture before any crop. Use preview to find it.
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    /// The layer that goes along, such as a text. Put it where it belongs at `t` first.
+    /// Leave out to move the clip's own free mask (see set_outline) instead; a box is made if there is none.
+    follower: Option<u64>,
+    /// Grow and shrink with it.
+    #[serde(default = "yes")]
+    size: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct New {
     /// Letters, digits, spaces, '-' and '_'.
     name: String,
@@ -161,6 +181,11 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "cut_out_people",
             "Take out or blur what is behind the people in a video or picture layer, without a green screen. \
              Takes a while: several times the length of a video. Steady a shaky video first.",
+        ),
+        tool::<Track>(
+            "track",
+            "Follow something that moves in a video clip, and make a text, picture, shape or the clip's free mask \
+             go along with it, as keyframes. Stops where the thing is lost, and says when.",
         ),
         tool::<Export>(
             "export",
@@ -263,6 +288,21 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let command = p.layer(id).and_then(|l| made.replace(l, store.dir()));
             store.edit(vec![command.ok_or("the clip changed meanwhile and was left as it is")?])?;
             text(json!({ "done": id }))
+        }
+        "track" => {
+            let a: Track = read(args)?;
+            let area = [a.left, a.top, a.width, a.height];
+            let ask = follow::Ask { video: a.id, time: a.t, area, follower: a.follower, size: a.size };
+            let go_on = &mut |_| !stop.load(Ordering::Relaxed);
+            let found = follow::find(&store.load()?, store.dir(), ask, go_on)?;
+            let p = store.load()?;
+            let commands = found.commands(&p).ok_or(
+                "nothing was changed: the thing was lost at once, or the clip changed meanwhile. \
+                 Try another moment or a closer box",
+            )?;
+            store.edit(commands)?;
+            let (from, to, lost) = found.seen(p.fps);
+            text(json!({ "followed_from": from, "to": to, "whole_clip": !lost }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

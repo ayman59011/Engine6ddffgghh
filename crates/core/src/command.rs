@@ -84,6 +84,18 @@ pub enum Command {
         #[serde(default)]
         ease: Ease,
     },
+    /// Gives a property all its keyframes at once, in place of those it had.
+    SetKeyframes {
+        id: u64,
+        prop: Prop,
+        /// At least one, as t (seconds on the project timeline), v (the value) and ease.
+        keys: Vec<Key>,
+    },
+    /// Marks that a layer goes along with something in the video layer `of`, or no longer. Its keyframes stay.
+    Follow {
+        id: u64,
+        of: Option<u64>,
+    },
     RemoveKeyframe {
         id: u64,
         prop: Prop,
@@ -417,6 +429,19 @@ fn insert(p: &mut Project, layer: Layer) {
     p.layers.insert(i, layer);
 }
 
+fn check_key(k: Key) -> Result<Key, String> {
+    finite(k.t, "t")?;
+    finite(k.v, "value")?;
+    if let Ease::Curve([x1, y1, x2, y2]) = k.ease {
+        let fine =
+            [x1, x2].iter().all(|v| (0.0..=1.0).contains(v)) && [y1, y2].iter().all(|v| (-1.0..=2.0).contains(v));
+        if !fine {
+            return Err("a curve's x is 0 to 1 and its y -1 to 2".into());
+        }
+    }
+    Ok(Key { t: k.t.max(0.0), ..k })
+}
+
 /// Moves a layer in time together with its animation.
 fn shift(l: &mut Layer, by: f32) {
     l.start += by;
@@ -565,17 +590,25 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             *p.layers[i].track_mut(prop) = Track::fixed(value);
         }
         Command::Keyframe { id, prop, t, value, ease } => {
-            finite(t, "t")?;
-            finite(value, "value")?;
-            if let Ease::Curve([x1, y1, x2, y2]) = ease {
-                if ![x1, x2].iter().all(|v| (0.0..=1.0).contains(v))
-                    || ![y1, y2].iter().all(|v| (-1.0..=2.0).contains(v))
-                {
-                    return Err("a curve's x is 0 to 1 and its y -1 to 2".into());
-                }
-            }
+            let key = check_key(Key { t, v: value, ease })?;
             let i = index_of(p, id)?;
-            p.layers[i].track_mut(prop).set_key(Key { t: t.max(0.0), v: value, ease });
+            p.layers[i].track_mut(prop).set_key(key);
+        }
+        Command::SetKeyframes { id, prop, keys } => {
+            let i = index_of(p, id)?;
+            let (Some(first), 1..=20_000) = (keys.first(), keys.len()) else {
+                return Err("give 1 to 20000 keyframes".into());
+            };
+            let mut track = Track::fixed(first.v);
+            for key in keys {
+                track.set_key(check_key(key)?);
+            }
+            *p.layers[i].track_mut(prop) = track;
+        }
+        Command::Follow { id, of } => {
+            let i = index_of(p, id)?;
+            of.map_or(Ok(0), |v| index_of(p, v))?;
+            p.layers[i].follows = of.unwrap_or(0);
         }
         Command::RemoveKeyframe { id, prop, t } => {
             let i = index_of(p, id)?;

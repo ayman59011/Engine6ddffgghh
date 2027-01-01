@@ -1,6 +1,6 @@
 //! Tools that work on the picture of the selected clip itself: the points of its free mask,
-//! cutting out by hand, and the eraser.
-use super::lang::{rtl, t};
+//! cutting out by hand, the eraser, and marking what to follow.
+use super::lang::{layer_name, rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{icons, App};
@@ -20,6 +20,8 @@ pub enum Tool {
     Erase,
     /// Brings back what was erased.
     Restore,
+    /// A box around something in a video, to follow it.
+    Target,
 }
 
 pub struct State {
@@ -34,11 +36,27 @@ pub struct State {
     /// Width of the eraser in pixels of the project, and how soft it is.
     width: f32,
     soft: f32,
+    /// The box around what to follow, as left, top, width and height, and when it was drawn.
+    mark: Option<(f32, [f32; 4])>,
+    /// What goes along: a layer, or the free mask of the clip. The likeliest until one is chosen.
+    follower: Option<Option<u64>>,
+    with_size: bool,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { tool: Tool::None, layer: 0, points: Vec::new(), picked: None, held: None, width: 60.0, soft: 0.3 }
+        Self {
+            tool: Tool::None,
+            layer: 0,
+            points: Vec::new(),
+            picked: None,
+            held: None,
+            width: 60.0,
+            soft: 0.3,
+            mark: None,
+            follower: None,
+            with_size: true,
+        }
     }
 }
 
@@ -101,6 +119,14 @@ fn advice(painter: &egui::Painter, text: &str) {
     write(painter, strip.shrink(5.0), text, 13.0, TEXT, Side::Center);
 }
 
+/// What a layer is called in a list: a text by what it says.
+fn shown_name(l: &Layer) -> String {
+    match &l.content {
+        Content::Text { text, .. } => text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(28).collect(),
+        _ => layer_name(&l.name),
+    }
+}
+
 fn dot(painter: &egui::Painter, p: Pos2, strong: bool) {
     let (size, fill) = if strong { (6.5, KEY) } else { (5.0, TEXT) };
     painter.circle(p, size, fill, Stroke::new(1.5, BACK));
@@ -123,8 +149,8 @@ impl App {
     /// Takes a tool for the selected layer, or puts it away.
     pub(super) fn take(&mut self, tool: Tool) {
         let layer = self.current().map_or(0, |l| l.id);
-        let (width, soft) = (self.hand.width, self.hand.soft);
-        self.hand = State { tool, layer, width, soft, ..State::default() };
+        let State { width, soft, follower, with_size, .. } = self.hand;
+        self.hand = State { tool, layer, width, soft, follower, with_size, ..State::default() };
         self.brush.on = false;
         if tool != Tool::None {
             self.playing = false;
@@ -173,9 +199,114 @@ impl App {
             Tool::Points => self.put_points(ui, painter, r, &l, lay),
             Tool::Lasso => self.cut_out(ui, painter, r, &l, lay),
             Tool::Erase | Tool::Restore => self.rub(ui, painter, r, &l, lay, at.1),
+            Tool::Target => self.mark(ui, painter, r, lay),
             Tool::Edit => return self.move_points(ui, painter, r, &l, lay),
         }
         true
+    }
+
+    fn mark(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, lay: Lay) {
+        let boxed =
+            |a: [f32; 2], b: [f32; 2]| [a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs()];
+        if let (Some(line), now) = (self.trace(ui, r, lay), self.time) {
+            let area = boxed(line[0], line[line.len() - 1]);
+            let wide = lay.to_screen([area[0], area[1]]) - lay.to_screen([area[0] + area[2], area[1] + area[3]]);
+            if wide.length() > 12.0 {
+                self.hand.mark = Some((now, area));
+            }
+        }
+        // While it is being drawn, then for as long as the playhead stays.
+        let drawn = self.hand.points.first().zip(self.hand.points.last()).map(|(a, b)| boxed(*a, *b));
+        let kept = self.hand.mark.filter(|m| (m.0 - self.time).abs() < 0.5 / self.project.fps as f32).map(|m| m.1);
+        if let Some([x, y, w, h]) = drawn.or(kept) {
+            let c = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(|p| lay.to_screen(p)).to_vec();
+            painter.add(Shape::closed_line(c.clone(), Stroke::new(4.0, Color32::from_black_alpha(130))));
+            painter.add(Shape::closed_line(c, Stroke::new(2.0, KEY)));
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        let text = match (self.hand.mark, kept) {
+            (None, _) => t("اسحب مربعًا حول العنصر الذي تريد تتبعه", "Drag a box around the thing to follow"),
+            (Some(_), Some(_)) => {
+                t("اختر من اليسار ما الذي يتبعه، ثم ابدأ", "Choose in the panel what goes along, then start")
+            }
+            // The box belongs to another moment.
+            _ => t("يبدأ التتبع من اللحظة التي حددتَه فيها", "Following starts from the moment you marked it"),
+        };
+        advice(painter, text);
+    }
+
+    /// Following something in a video, in the inspector.
+    pub(super) fn following(&mut self, ui: &mut Ui, l: &Layer) {
+        let width = ui.available_width();
+        let on = self.hand.tool == Tool::Target && self.hand.layer == l.id;
+        let about = Tip(
+            t("تتبع عنصر", "Follow something"),
+            t(
+                "حدّد شيئًا يتحرك في الفيديو، مثل وجه أو سيارة، ليتحرك معه نص أو صورة أو قناع",
+                "Mark something that moves in the video, like a face or car, and a text, picture or mask moves with it",
+            ),
+            "",
+        );
+        if !on {
+            hint(
+                ui,
+                t(
+                    "يجعل نصًا أو صورة أو قناعًا يتحرك مع شيء في الفيديو",
+                    "Makes a text, picture or mask move with something in the video",
+                ),
+            );
+            if button(ui, Some(icons::TARGET), t("حدّد العنصر", "Mark it"), false, width, about).clicked() {
+                self.take(Tool::Target);
+            }
+            return;
+        }
+        let Some((time, area)) = self.hand.mark else {
+            hint(ui, t("اسحب مربعًا حوله على الصورة", "Drag a box around it on the picture"));
+            if button(ui, Some(icons::CLOSE), t("إلغاء", "Cancel"), false, width, about).clicked() {
+                self.take(Tool::None);
+            }
+            return;
+        };
+        let can = |o: &&Layer| {
+            o.id != l.id && !matches!(o.content, Content::Audio { .. }) && o.start < l.end && o.end > l.start
+        };
+        // What lies on top first.
+        let others: Vec<&Layer> = self.project.layers.iter().rev().filter(can).collect();
+        let still = |f: &Option<u64>| f.is_none_or(|id| others.iter().any(|o| o.id == id));
+        let usual = others.iter().find(|o| !o.is_media() && !matches!(o.content, Content::Image { .. })).map(|o| o.id);
+        let mut follower = self.hand.follower.filter(still).unwrap_or(usual);
+        let mask = if l.outline.is_some() {
+            t("القناع الحر لهذا المقطع", "This clip's free mask")
+        } else {
+            t("قناع جديد حول العنصر", "A new mask around it")
+        };
+        let mut names: Vec<(Option<u64>, String)> = others.iter().map(|o| (Some(o.id), shown_name(o))).collect();
+        names.push((None, mask.to_string()));
+        if choose(ui, t("ما الذي يتبعه", "What goes along"), &mut follower, &names) {
+            self.hand.follower = Some(follower);
+        }
+        switch(ui, t("يكبر ويصغر معه", "Grows and shrinks with it"), &mut self.hand.with_size);
+        let about = Tip(
+            t("ابدأ التتبع", "Start following"),
+            t(
+                "يبحث عنه قبل هذه اللحظة وبعدها في المقطع كله، ويتوقف حيث يختفي",
+                "Looks for it before and after this moment in the whole clip, and stops where it is gone",
+            ),
+            "",
+        );
+        let free = self.work.is_none();
+        ui.add_enabled_ui(free, |ui| {
+            if button(ui, Some(icons::TARGET), t("ابدأ التتبع", "Start following"), true, width, about).clicked()
+            {
+                let ask = crate::follow::Ask { video: l.id, time, area, follower, size: self.hand.with_size };
+                self.take(Tool::None);
+                self.start_following(ask, ui.ctx().clone());
+            }
+        });
+        let about = Tip(t("إلغاء", "Cancel"), t("يزيل المربع", "Removes the box"), "");
+        if button(ui, Some(icons::CLOSE), t("إلغاء", "Cancel"), false, width, about).clicked() {
+            self.take(Tool::None);
+        }
     }
 
     /// The layer whose erased parts should show faintly, to find what to bring back.
@@ -188,6 +319,10 @@ impl App {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let down = ui.input(|i| i.pointer.primary_down());
         if let Some(p) = pointer.filter(|_| down && r.is_pointer_button_down_on()) {
+            // The pointer may have moved since the button went down.
+            if let Some(from) = ui.input(|i| i.pointer.press_origin()).filter(|_| self.hand.points.is_empty()) {
+                self.hand.points.push(lay.to_layer(from));
+            }
             if self.hand.points.last().is_none_or(|q| lay.to_screen(*q).distance(p) > 1.5) {
                 self.hand.points.push(lay.to_layer(p));
             }

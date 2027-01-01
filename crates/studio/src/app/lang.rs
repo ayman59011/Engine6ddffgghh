@@ -128,6 +128,11 @@ pub fn explain(message: &str) -> String {
     let known = [
         ("the cut must be inside", "ضع خط الوقت داخل المقطع لتقصّه"),
         ("a shape has 3 to", "الشكل يحتاج من 3 إلى 200 نقطة"),
+        ("nothing moves in a frozen clip", "المقطع مجمّد، فلا شيء يتحرك فيه"),
+        ("too long to follow", "المقطع طويل جدًا على التتبع. قسّمه أولًا"),
+        ("too small to follow", "المربع صغير جدًا. ارسم مربعًا أكبر حول العنصر"),
+        ("nothing to hold on to", "لا تفاصيل كافية هنا للتتبع. حدّد جزءًا أوضح، مثل وجه أو كتابة أو زاوية"),
+        ("marked moment must be inside", "انقل خط الوقت إلى داخل المقطع وحدّد العنصر من جديد"),
         ("LUT file is damaged", "ملف الألوان هذا تالف أو ناقص، فلم يتغير شيء"),
         ("LUT is not supported", "هذا النوع من ملفات الألوان غير مدعوم. اختر ملف ‎.cube‎ ثلاثي الأبعاد"),
         ("file not found", "لم أجد الملف، ربما نُقل أو حُذف"),

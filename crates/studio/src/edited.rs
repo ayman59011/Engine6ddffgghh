@@ -23,7 +23,7 @@ pub struct Made {
 }
 
 /// The part of its file, `length` seconds long, that a layer plays.
-fn span(l: &Layer, length: f32) -> (f32, f32) {
+pub fn span(l: &Layer, length: f32) -> (f32, f32) {
     // After the end of the file its last frame stays.
     let at = |t| l.source_time(t).unwrap_or(0.0).min(length);
     let (a, b) = (at(l.start), at(l.end));

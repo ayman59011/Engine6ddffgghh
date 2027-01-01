@@ -13,6 +13,7 @@ pub mod steady;
 mod stretch;
 mod style;
 mod text;
+pub mod track;
 
 pub use export::{export, hardware_encoder, Options};
 pub use sizes::{export_sizes, resized, Covering};

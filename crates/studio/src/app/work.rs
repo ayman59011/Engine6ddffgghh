@@ -1,18 +1,26 @@
-//! Long work on one clip in the background. It makes a new file, which then takes the clip's place.
+//! Long work on one clip in the background. It makes a new file, which then takes the clip's place,
+//! or finds the path of something in it.
 use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
+use crate::follow;
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use studio_core::Project;
+
+enum Done {
+    File(edited::Made),
+    Path(follow::Found),
+}
 
 #[derive(Default)]
 struct Work {
     progress: f32,
-    done: Option<Result<edited::Made, String>>,
+    done: Option<Result<Done, String>>,
 }
 
 pub struct Job {
@@ -26,6 +34,21 @@ pub struct Job {
 
 impl App {
     pub(super) fn start_work(&mut self, id: u64, kind: Edit, name: &'static str, ctx: egui::Context) {
+        self.work_on(id, name, ctx, move |p, base, tell| edited::make(p, base, id, kind, tell).map(Done::File));
+    }
+
+    pub(super) fn start_following(&mut self, ask: follow::Ask, ctx: egui::Context) {
+        let name = t("يتتبّع العنصر", "Following");
+        self.work_on(ask.video, name, ctx, move |p, base, tell| follow::find(p, base, ask, tell).map(Done::Path));
+    }
+
+    fn work_on(
+        &mut self,
+        id: u64,
+        name: &'static str,
+        ctx: egui::Context,
+        make: impl FnOnce(&Project, &Path, &mut dyn FnMut(f32) -> bool) -> Result<Done, String> + Send + 'static,
+    ) {
         if self.work.is_some() {
             return;
         }
@@ -33,7 +56,7 @@ impl App {
         self.work = Some(Job { work: work.clone(), stop: stop.clone(), id, name, of: self.store.path.clone() });
         let (project, base) = (self.project.clone(), self.store.dir().to_path_buf());
         std::thread::spawn(move || {
-            let result = edited::make(&project, &base, id, kind, &mut |p| {
+            let result = make(&project, &base, &mut |p| {
                 lock(&work).progress = p;
                 ctx.request_repaint();
                 !stop.load(Ordering::Relaxed)
@@ -71,7 +94,10 @@ impl App {
                 crate::report::log(&e);
                 return self.fail(e);
             }
-            Ok(made) => self.project.layer(id).filter(|_| same).and_then(|l| made.replace(l, self.store.dir())),
+            Ok(Done::Path(found)) => return self.go_along(&found, same),
+            Ok(Done::File(made)) => {
+                self.project.layer(id).filter(|_| same).and_then(|l| made.replace(l, self.store.dir()))
+            }
         };
         let Some(command) = command else {
             return self.note(t(
@@ -88,5 +114,27 @@ impl App {
                 None,
             );
         }
+    }
+
+    fn go_along(&mut self, found: &follow::Found, same: bool) {
+        let Some(commands) = found.commands(&self.project).filter(|_| same) else {
+            return self.note(t(
+                "لم أتمكن من تتبعه هنا. حدّد العنصر في لحظة أوضح أو بمربع أقرب إلى حدوده",
+                "It could not be followed here. Mark it at a clearer moment, or with a closer box",
+            ));
+        };
+        self.change_all(commands);
+        self.flush();
+        let (from, to, lost) = found.seen(self.project.fps);
+        if !lost {
+            return self.toast(Kind::Good, t("تم التتبع في المقطع كله", "Followed through the whole clip"), None);
+        }
+        // Said rather than guessed.
+        let text = if rtl() {
+            format!("تُبع من الثانية {from:.1} إلى {to:.1}. خارج ذلك لم يعد العنصر ظاهرًا بوضوح")
+        } else {
+            format!("Followed from {from:.1} to {to:.1} s. It is not clearly seen outside that")
+        };
+        self.toast(Kind::Note, text, None);
     }
 }

@@ -360,7 +360,12 @@ impl App {
             if handle.is_none() {
                 match self.hit((p - rect.min) / fit) {
                     Some(id) if started && self.selected.contains(&id) => {}
-                    Some(id) => self.select(id, add, ui.input(|i| i.modifiers.alt)),
+                    Some(id) => {
+                        // What follows something is moved by itself, not with the video.
+                        let tied = |l: &Layer| (l.id == id && l.follows != 0) || l.follows == id;
+                        let alone = self.project.layers.iter().any(tied);
+                        self.select(id, add, alone || ui.input(|i| i.modifiers.alt));
+                    }
                     None if !add => self.selected.clear(),
                     None => {}
                 }
@@ -471,6 +476,10 @@ impl App {
     fn put(&mut self, l: &Layer, prop: Prop, value: f32) {
         let track = l.track(prop);
         if (track.at(self.time) - value).abs() < 1e-4 {
+            return;
+        }
+        if let Some(whole) = super::shift_path(l, prop, self.time, value) {
+            self.change(whole);
             return;
         }
         // Changing these must not change the selection, which `change` does only for new layers.
