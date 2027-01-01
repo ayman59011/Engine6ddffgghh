@@ -41,6 +41,19 @@ fn an_added_font_is_kept_and_reaches_open_renderers() {
     assert_eq!(after.data(), open.frame(&p, 0.0, 1.0).unwrap().data());
     assert_ne!(after.data(), before.data());
 
+    assert_eq!(fonts::files_of(&["Myfontx", "Cairo"]), [dir.join("kept/mine.ttf")]);
+
+    // Another font with the same file name does not take its place, and a newer version of it does.
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    let other = dir.join("other/mine.ttf");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/Amiri-Regular.ttf"), &other).unwrap();
+    for _ in 0..2 {
+        fonts::add(&other).unwrap();
+        fonts::add(&file).unwrap();
+        assert_eq!(fonts::added(), ["Amiri", "Myfontx"]);
+        assert_eq!(std::fs::read_dir(dir.join("kept")).unwrap().count(), 2);
+    }
+
     std::fs::write(dir.join("bad.ttf"), "no font").unwrap();
     assert!(fonts::add(&dir.join("bad.ttf")).is_err());
     std::fs::remove_dir_all(dir).unwrap();

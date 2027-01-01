@@ -166,6 +166,8 @@ pub fn explain(message: &str) -> String {
         ("nothing would be left", "لن يبقى شيء من المقطع"),
         ("at most 500 layers", "وصل المشروع إلى حد 500 طبقة"),
         ("colour", "اكتب اللون بهذا الشكل: ‎#ff8800"),
+        ("project file is damaged", "ملف المشروع هذا تالف أو ليس من Motion Studio"),
+        ("not enough free space", "لا توجد مساحة كافية على القرص. احذف ملفات لا تحتاجها ثم حاول مجددًا"),
         ("cannot read", "تعذّرت قراءة ملف المشروع"),
         ("claude desktop is missing", "لم أجد تطبيق Claude على هذا الجهاز"),
         ("claude settings are damaged", "ملف إعدادات Claude تالف، فلم أغيّر فيه شيئًا"),

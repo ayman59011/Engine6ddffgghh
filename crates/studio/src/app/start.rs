@@ -5,7 +5,7 @@ use super::widgets::*;
 use super::{catalog, icons, topbar, App};
 use crate::current;
 use eframe::egui::{self, pos2, vec2, Rect, Sense, Stroke, StrokeKind, Ui};
-use studio_core::{Project, Store};
+use studio_core::Store;
 
 impl App {
     pub(super) fn start_page(&mut self, ui: &mut Ui) {
@@ -44,11 +44,14 @@ impl App {
                 "Ctrl+O",
             );
             if button(ui, Some(icons::OPEN), t("فتح ملف", "Open file"), false, 0.0, open).clicked() {
-                self.open_dialog();
+                self.open_dialog(ui.ctx());
             }
             let (word, about) = ("العربية / English", t("يبدّل لغة التطبيق", "Changes the app's language"));
             if button(ui, Some(icons::GLOBE), word, false, 0.0, Tip(t("اللغة", "Language"), about, "")).clicked() {
                 self.set_language(!self.settings.english);
+            }
+            if self.export.is_some() {
+                self.export_progress(ui);
             }
         });
         ui.add_space(22.0);
@@ -101,7 +104,7 @@ impl App {
             let (store, project, changed) = &recent.1[i];
             let key = format!("project:{}:{changed:?}", store.path.display());
             let (base, rest) = (store.dir().to_path_buf(), project.duration * 0.4);
-            let picture = self.thumbs.design(ui.ctx(), &key, rest, false, || whole_paths(project.clone(), &base));
+            let picture = self.thumbs.design(ui.ctx(), &key, rest, false, || project.with_whole_paths(&base));
             card(ui, rect, &response, picture, &project.name, false);
             if response.on_hover_text(store.path.display().to_string()).clicked() {
                 open = Some(store.path.clone());
@@ -113,15 +116,4 @@ impl App {
             self.start = false;
         }
     }
-}
-
-/// Media paths made absolute, for drawing the project away from its folder.
-fn whole_paths(mut p: Project, base: &std::path::Path) -> Project {
-    use studio_core::Content::{Image, Video};
-    for l in &mut p.layers {
-        if let Image { path } | Video { path, .. } = &mut l.content {
-            *path = base.join(&*path).to_string_lossy().into_owned();
-        }
-    }
-    p
 }

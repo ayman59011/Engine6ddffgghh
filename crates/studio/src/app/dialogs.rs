@@ -11,6 +11,8 @@ pub struct State {
     pub export: bool,
     pub settings: bool,
     pub keys: bool,
+    /// Files that are gone, before the whole project is saved in one file.
+    pub missing: Vec<String>,
     format: &'static str,
     /// Shorter side of the picture, 0 for the project's own size.
     side: u32,
@@ -29,6 +31,7 @@ impl Default for State {
             export: false,
             settings: false,
             keys: false,
+            missing: Vec::new(),
             format: "mp4",
             side: 0,
             fps: 0,
@@ -43,7 +46,7 @@ impl Default for State {
 
 impl State {
     pub fn is_open(&self) -> bool {
-        self.export || self.settings || self.keys
+        self.export || self.settings || self.keys || !self.missing.is_empty()
     }
 }
 
@@ -83,6 +86,36 @@ impl App {
         if self.dialog.keys && modal(ctx, "keys", 440.0, t("اختصارات لوحة المفاتيح", "Keyboard shortcuts"), keys_page)
         {
             self.dialog.keys = false;
+        }
+        if !self.dialog.missing.is_empty() {
+            let head = t("ملفات غير موجودة", "Missing files");
+            if modal(ctx, "missing", 440.0, head, |ui| self.missing_page(ui)) {
+                self.dialog.missing.clear();
+            }
+        }
+    }
+
+    fn missing_page(&mut self, ui: &mut Ui) {
+        let about = t(
+            "هذه الملفات نُقلت أو حُذفت من مكانها، فلن تكون في الملف الواحد:",
+            "These files were moved or deleted, so they will not be in the one file:",
+        );
+        hint(ui, about);
+        let shown = 8;
+        for name in self.dialog.missing.iter().take(shown) {
+            label(ui, name, 13.5, TEXT);
+        }
+        let more = self.dialog.missing.len().saturating_sub(shown);
+        if more > 0 {
+            hint(ui, &if rtl() { format!("وعدد آخر: {more}") } else { format!("and {more} more") });
+        }
+        ui.add_space(8.0);
+        let text = t("احفظ بدونها", "Save without them");
+        let about = Tip(text, t("بقية المشروع تُحفظ كما هي", "The rest of the project is saved as it is"), "");
+        let width = ui.available_width();
+        if button(ui, Some(icons::PACKAGE), text, true, width, about).clicked() {
+            self.dialog.missing.clear();
+            self.choose_whole(ui.ctx());
         }
     }
 
@@ -195,7 +228,7 @@ impl App {
         let sizes = catalog::sizes();
         let (fill, at) = (self.dialog.fill, self.time);
         let version = format!("{}:{:?}:{at}", self.store.path.display(), self.modified);
-        let project = self.with_whole_paths();
+        let project = self.project.with_whole_paths(self.store.dir());
         let mut clicked = None;
         grid(ui, sizes.len(), 80.0, 112.0, |ui, i, rect, response| {
             let (w, h, name, _) = sizes[i];

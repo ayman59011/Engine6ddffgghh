@@ -2,7 +2,8 @@
 use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
-use super::{icons, lock, App, Kind};
+use super::{icons, lock, App, Job, Kind};
+use crate::pack;
 use eframe::egui::{self, pos2, vec2, Id, Rect, Sense, Ui};
 use studio_core::Command;
 
@@ -25,7 +26,7 @@ impl App {
             separator(ui);
             let open = Tip(t("فتح", "Open"), t("يفتح ملف مشروع محفوظ", "Opens a saved project file"), "Ctrl+O");
             if icon_button(ui, icons::OPEN, false, open).clicked() {
-                self.open_dialog();
+                self.open_dialog(ui.ctx());
             }
             let save = Tip(
                 t("حفظ نسخة", "Save a copy"),
@@ -37,6 +38,18 @@ impl App {
             );
             if icon_button(ui, icons::SAVE, false, save).clicked() {
                 self.save_copy();
+            }
+            let whole = Tip(
+                t("المشروع كله في ملف واحد", "Whole project in one file"),
+                t(
+                    "يجمع المشروع وصوره ومقاطعه وخطوطه في ملف واحد، لتنقله إلى جهاز آخر أو تحتفظ به",
+                    "Gathers the project, its pictures, clips and fonts in one file, to move or keep",
+                ),
+                "",
+            );
+            let free = self.export.is_none();
+            if ui.add_enabled_ui(free, |ui| icon_button(ui, icons::PACKAGE, false, whole).clicked()).inner {
+                self.save_whole(ui.ctx());
             }
             separator(ui);
             let undo = Tip(t("تراجع", "Undo"), t("يلغي آخر تغيير", "Takes back the last change"), "Ctrl+Z");
@@ -106,7 +119,7 @@ impl App {
     }
 
     fn export_button(&mut self, ui: &mut Ui) {
-        let Some(state) = self.export.clone() else {
+        if self.export.is_none() {
             let about = Tip(
                 t("تصدير", "Export"),
                 t("يحفظ الفيديو أو الصورة لتنشرها", "Makes a video or picture to share"),
@@ -116,12 +129,33 @@ impl App {
                 self.dialog.export = true;
             }
             return;
-        };
+        }
+        self.export_progress(ui);
+    }
+
+    /// How far the export is, with a way to stop it; and what came of it.
+    pub(super) fn export_progress(&mut self, ui: &mut Ui) {
+        let Some(state) = self.export.clone() else { return };
         let mut s = lock(&state);
+        let job = s.job;
         if let Some(done) = s.done.take() {
             drop(s);
             self.export = None;
             match done {
+                Ok((file, _)) if job == Job::Unpack => {
+                    self.open(file);
+                    self.start = false;
+                    let text = t(
+                        "فُتح المشروع وصار محفوظًا على جهازك. تجده لاحقًا في المشاريع السابقة",
+                        "The project is open and now kept on your computer. Find it later under earlier projects",
+                    );
+                    self.toast(Kind::Good, text, None);
+                }
+                Ok((file, _)) if job == Job::Pack => self.toast(
+                    Kind::Good,
+                    t("حُفظ المشروع كله في ملف واحد", "The whole project is in one file"),
+                    Some(file),
+                ),
                 Ok((file, count)) => {
                     let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     let text = match (count, rtl()) {
@@ -132,11 +166,12 @@ impl App {
                     };
                     self.toast(Kind::Good, text, Some(file));
                 }
+                Err(e) if e == "cancelled" => self.note(t("أُلغي العمل", "Cancelled")),
                 Err(e) => self.fail(e),
             }
             return;
         }
-        let stop = Tip(t("إلغاء التصدير", "Cancel export"), "", "");
+        let stop = Tip(t("إلغاء", "Cancel"), "", "");
         if icon_button(ui, icons::CLOSE, false, stop).clicked() {
             s.cancel = true;
         }
@@ -145,8 +180,30 @@ impl App {
         let done = Rect::from_min_size(rect.min, vec2(rect.width() * s.progress, rect.height()));
         ui.painter().rect_filled(done, RADIUS, ACCENT_SOFT);
         let percent = (s.progress * 100.0) as u32;
-        let text = if rtl() { format!("يصدّر {percent}%") } else { format!("Exporting {percent}%") };
+        let word = match job {
+            Job::Export => t("يصدّر", "Exporting"),
+            Job::Pack => t("يحفظ", "Saving"),
+            Job::Unpack => t("يفتح", "Opening"),
+        };
+        let text = format!("{word} {percent}%");
         write(ui.painter(), rect, &text, 12.5, TEXT, Side::Center);
+    }
+
+    /// Asks first if some of its files are gone.
+    fn save_whole(&mut self, ctx: &egui::Context) {
+        self.flush();
+        self.dialog.missing = pack::missing(&self.project, self.store.dir());
+        if self.dialog.missing.is_empty() {
+            self.choose_whole(ctx);
+        }
+    }
+
+    pub(super) fn choose_whole(&mut self, ctx: &egui::Context) {
+        let name = format!("{}.{}", self.project.name, pack::KIND);
+        let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &[pack::KIND]).set_file_name(name);
+        if let Some(path) = dialog.save_file() {
+            self.pack(path, ctx.clone());
+        }
     }
 
     fn save_copy(&mut self) {
@@ -155,33 +212,11 @@ impl App {
         let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &["json"]).set_file_name(name);
         let Some(path) = dialog.save_file() else { return };
         // Media beside the project is named relative to it, which would break in another folder.
-        let data = serde_json::to_vec_pretty(&self.with_whole_paths()).unwrap_or_default();
+        let data = serde_json::to_vec_pretty(&self.project.with_whole_paths(self.store.dir())).unwrap_or_default();
         match std::fs::write(&path, data) {
             Ok(()) => self.toast(Kind::Good, t("حُفظت النسخة", "Copy saved"), Some(path)),
             Err(e) => self.fail(e.to_string()),
         }
-    }
-
-    /// The project with the full path of every file it uses.
-    pub(super) fn with_whole_paths(&self) -> studio_core::Project {
-        let mut copy = self.project.clone();
-        let whole = |p: &mut String| *p = self.store.dir().join(&*p).to_string_lossy().into_owned();
-        copy.media.iter_mut().for_each(whole);
-        for l in &mut copy.layers {
-            use studio_core::Content::{Audio, Image, Video};
-            if let Image { path } | Video { path, .. } | Audio { path, .. } = &mut l.content {
-                whole(path);
-            }
-            if let Some(c) = &mut l.cutout {
-                whole(&mut c.path);
-            }
-            for e in &mut l.effects {
-                if let studio_core::Effect::Lut { path, .. } = e {
-                    whole(path);
-                }
-            }
-        }
-        copy
     }
 }
 

@@ -43,11 +43,32 @@ pub fn add(file: &Path) -> Result<String, String> {
     db.load_font_data(data.clone());
     let name = families(&db).into_iter().next().ok_or("this is not a font file")?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let target = folder.join(file.file_name().ok_or("this is not a font file")?);
+    let target = place(folder, file, &name).ok_or("this is not a font file")?;
     if std::fs::read(&target).ok().as_ref() != Some(&data) {
         std::fs::write(target, data).map_err(|e| e.to_string())?;
     }
     Ok(name)
+}
+
+/// Where a font goes: over an earlier version of itself, but never over another font with the same file name.
+fn place(folder: &Path, file: &Path, family: &str) -> Option<PathBuf> {
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    let (stem, kind) = name.rsplit_once('.')?;
+    let numbered = (2..1000).map(|n| folder.join(format!("{stem} {n}.{kind}")));
+    std::iter::once(folder.join(&name))
+        .chain(numbered)
+        .find(|f| !f.exists() || families_in(f).iter().any(|n| n == family))
+}
+
+fn families_in(file: &Path) -> Vec<String> {
+    let mut db = Database::new();
+    let _ = db.load_font_file(file);
+    families(&db)
+}
+
+/// Files of these families, among the fonts that the user added.
+pub fn files_of(names: &[&str]) -> Vec<PathBuf> {
+    files().into_iter().filter(|f| families_in(f).iter().any(|n| names.contains(&n.as_str()))).collect()
 }
 
 /// Families that the user added.

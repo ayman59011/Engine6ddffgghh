@@ -22,6 +22,7 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
+ChangesAssociations=yes
 RestartApplications=no
 
 [Languages]
@@ -41,6 +42,15 @@ Source: "..\assets\OFL*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\Motion Studio"; Filename: "{app}\motion-studio.exe"
 Name: "{autodesktop}\Motion Studio"; Filename: "{app}\motion-studio.exe"; Tasks: desktopicon
+
+; A double click on a .motion file opens it. Removal takes this away again.
+[Registry]
+; Removal goes from the last line to the first, so a key comes before those inside it.
+Root: HKA; Subkey: "Software\Classes\.motion"; ValueType: string; ValueData: "MotionStudio.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\.motion\OpenWithProgids"; ValueType: string; ValueName: "MotionStudio.Project"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\MotionStudio.Project"; ValueType: string; ValueData: "Motion Studio project"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MotionStudio.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\motion-studio.exe,0"
+Root: HKA; Subkey: "Software\Classes\MotionStudio.Project\shell\open\command"; ValueType: string; ValueData: """{app}\motion-studio.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\motion-studio.exe"; Description: "{cm:LaunchProgram,Motion Studio}"; Flags: nowait postinstall skipifsilent

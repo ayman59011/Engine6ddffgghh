@@ -81,9 +81,19 @@ jobs:
           if ($app.HasExited -or $app.MainWindowTitle -ne "Motion Studio") { throw "the installed app does not open" }
           Stop-Process -Id $app.Id
           $app.WaitForExit()
+          # A project in one file, opened by its type as a double click does.
+          $packed = "$env:RUNNER_TEMP\my trip.motion"
+          Start-Process "$folder\motion-studio.exe" "pack `"$env:MOTION_STUDIO_HOME\untitled.json`" `"$packed`"" -Wait
+          Start-Process $packed
+          Start-Sleep -Seconds 15
+          Get-Process motion-studio | Stop-Process -PassThru | Wait-Process
+          if (!(Test-Path "$env:MOTION_STUDIO_HOME\my trip\my trip.json")) { throw "the .motion file did not open" }
           Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
           Start-Sleep -Seconds 5
           foreach ($left in $links + "$folder\motion-studio.exe") { if (Test-Path $left) { throw "$left is still there" } }
+          foreach ($left in ".motion", "MotionStudio.Project") {
+            if (Test-Path "HKCU:\Software\Classes\$left") { throw "$left is still registered" }
+          }
           if (!(Test-Path $env:MOTION_STUDIO_HOME)) { throw "the user's folder is gone" }
       - uses: actions/upload-artifact@v4
         with:

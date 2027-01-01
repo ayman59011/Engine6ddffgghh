@@ -21,7 +21,7 @@ mod widgets;
 mod work;
 mod worker;
 
-use crate::{current, facts, files, report, rhythm};
+use crate::{current, facts, files, pack, report, rhythm};
 use eframe::egui;
 use lang::t;
 use std::collections::HashMap;
@@ -33,17 +33,18 @@ use studio_render::media;
 
 pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     // A project opened by its file goes straight to the editor.
-    let start = path.is_none();
+    let packed = path.clone().filter(|p| facts::extension(p) == pack::KIND);
+    let start = path.is_none() || packed.is_some();
     let store = match path {
-        Some(p) => Store::open(p)?,
-        None => current::open()?,
+        Some(p) if packed.is_none() => Store::open(p)?,
+        _ => current::open()?,
     };
     current::set(&store)?;
     // OpenGL is light and works on most PCs. Where it does not, wgpu can use
     // DirectX or Vulkan, down to Windows' software renderer.
     let mut failures = Vec::new();
     for renderer in [eframe::Renderer::Glow, eframe::Renderer::Wgpu] {
-        match std::panic::catch_unwind(|| open_window(store.clone(), renderer, start)) {
+        match std::panic::catch_unwind(|| open_window(store.clone(), renderer, start, packed.clone())) {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(e)) => failures.push(format!("{renderer:?}: {e}")),
             Err(_) => failures.push(format!("{renderer:?}: crashed")),
@@ -55,7 +56,7 @@ pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     Err(failures.join("\n"))
 }
 
-fn open_window(store: Store, renderer: eframe::Renderer, start: bool) -> Result<(), String> {
+fn open_window(store: Store, renderer: eframe::Renderer, start: bool, packed: Option<PathBuf>) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1360.0, 820.0])
@@ -65,8 +66,14 @@ fn open_window(store: Store, renderer: eframe::Renderer, start: bool) -> Result<
         renderer,
         ..Default::default()
     };
-    eframe::run_native("Motion Studio", options, Box::new(|cc| Ok(Box::new(App::new(cc, store, start)?))))
-        .map_err(|e| e.to_string())
+    let make = |cc: &eframe::CreationContext<'_>| {
+        let mut app = App::new(cc, store, start)?;
+        if let Some(file) = packed {
+            app.unpack(file, cc.egui_ctx.clone());
+        }
+        Ok(Box::new(app) as Box<dyn eframe::App>)
+    };
+    eframe::run_native("Motion Studio", options, Box::new(make)).map_err(|e| e.to_string())
 }
 
 /// The app's mark: a play sign with a keyframe's corner.
@@ -89,8 +96,16 @@ fn icon() -> egui::IconData {
     egui::IconData { rgba, width: 64, height: 64 }
 }
 
-#[derive(Default)]
+/// What is being written in the background.
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Export,
+    Pack,
+    Unpack,
+}
+
 struct Export {
+    job: Job,
     progress: f32,
     cancel: bool,
     /// The last file, and how many were made.
@@ -724,7 +739,7 @@ impl App {
     }
 
     fn export_to(&mut self, out: PathBuf, options: studio_render::Options, ctx: egui::Context) {
-        self.export_with(ctx, move |p, base, go_on| {
+        self.export_with(Job::Export, ctx, move |p, base, go_on| {
             studio_render::export(p, base, &out, options, go_on).map(|_| (out, 1))
         });
     }
@@ -746,7 +761,7 @@ impl App {
         };
         let files: Vec<_> = sizes.iter().map(|s| (free(*s), *s)).collect();
         let Some(last) = files.last().map(|f| f.0.clone()) else { return };
-        self.export_with(ctx, move |p, base, go_on| {
+        self.export_with(Job::Export, ctx, move |p, base, go_on| {
             studio_render::export_sizes(p, base, &files, fill, options, go_on).map(|_| (last, files.len()))
         });
     }
@@ -754,10 +769,11 @@ impl App {
     /// Exports on another thread. `work` returns the last file and how many there are.
     fn export_with(
         &mut self,
+        job: Job,
         ctx: egui::Context,
         work: impl FnOnce(&Project, &Path, &mut dyn FnMut(f32) -> bool) -> Result<(PathBuf, usize), String> + Send + 'static,
     ) {
-        let state = Arc::new(Mutex::new(Export::default()));
+        let state = Arc::new(Mutex::new(Export { job, progress: 0.0, cancel: false, done: None }));
         self.export = Some(state.clone());
         self.playing = false;
         let (project, base) = (self.project.clone(), self.store.dir().to_path_buf());
@@ -770,6 +786,22 @@ impl App {
             });
             lock(&state).done = Some(result);
             ctx.request_repaint();
+        });
+    }
+
+    /// Puts the project and everything it uses in one file.
+    fn pack(&mut self, out: PathBuf, ctx: egui::Context) {
+        self.flush();
+        self.export_with(Job::Pack, ctx, move |p, base, go_on| pack::pack(p, base, &out, go_on).map(|_| (out, 1)));
+    }
+
+    /// Opens a project that is packed in one file.
+    fn unpack(&mut self, file: PathBuf, ctx: egui::Context) {
+        if self.export.is_some() {
+            return self.note(t("انتظر حتى ينتهي الحفظ الجاري", "Wait until the present export is done"));
+        }
+        self.export_with(Job::Unpack, ctx, move |_, _, go_on| {
+            pack::unpack(&file, &current::home(), go_on).map(|p| (p, 1))
         });
     }
 
@@ -810,7 +842,7 @@ impl App {
             self.start = true;
         }
         if pressed(command, Key::O) {
-            self.open_dialog();
+            self.open_dialog(ctx);
         }
         if pressed(command, Key::D) {
             self.duplicate();
@@ -887,12 +919,20 @@ impl App {
         self.change_all(props.iter().map(key).collect());
     }
 
-    fn open_dialog(&mut self) {
-        let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &["json"]).set_directory(current::home());
+    fn open_dialog(&mut self, ctx: &egui::Context) {
+        let kinds = ["json", pack::KIND];
+        let dialog = rfd::FileDialog::new().add_filter("Motion Studio", &kinds).set_directory(current::home());
         if let Some(path) = dialog.pick_file() {
-            self.open(path);
-            self.start = false;
+            self.open_file(path, ctx);
         }
+    }
+
+    fn open_file(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if facts::extension(&path) == pack::KIND {
+            return self.unpack(path, ctx.clone());
+        }
+        self.open(path);
+        self.start = false;
     }
 
     /// Files dropped from outside go to the library and onto the timeline.
@@ -908,10 +948,8 @@ impl App {
         }
         if let [one] = &files[..] {
             let kind = facts::extension(one);
-            if kind == "json" {
-                self.open(one.clone());
-                self.start = false;
-                return;
+            if kind == "json" || kind == pack::KIND {
+                return self.open_file(one.clone(), ctx);
             }
             if kind == studio_render::lut::KIND {
                 return self.add_lut(one);

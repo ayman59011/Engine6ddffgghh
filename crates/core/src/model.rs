@@ -55,6 +55,30 @@ impl Project {
     pub fn layer(&self, id: u64) -> Option<&Layer> {
         self.layers.iter().find(|l| l.id == id)
     }
+    /// Every path that the project keeps, also those of files that are only in its library.
+    pub fn paths_mut(&mut self) -> Vec<&mut String> {
+        let mut all: Vec<&mut String> = self.media.iter_mut().collect();
+        for l in &mut self.layers {
+            if let Content::Image { path } | Content::Video { path, .. } | Content::Audio { path, .. } = &mut l.content
+            {
+                all.push(path);
+            }
+            all.extend(l.cutout.as_mut().map(|c| &mut c.path));
+            all.extend(l.effects.iter_mut().filter_map(|e| match e {
+                Effect::Lut { path, .. } => Some(path),
+                _ => None,
+            }));
+        }
+        all
+    }
+    /// The same project with the full path of every file, to be used away from its folder `base`.
+    pub fn with_whole_paths(&self, base: &std::path::Path) -> Self {
+        let mut copy = self.clone();
+        for path in copy.paths_mut() {
+            *path = base.join(&*path).to_string_lossy().into_owned();
+        }
+        copy
+    }
     pub fn frame_count(&self) -> u32 {
         (self.duration * self.fps as f32).round().max(1.0) as u32
     }

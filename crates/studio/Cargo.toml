@@ -23,6 +23,8 @@ anthropic = { version = "0.5", default-features = false, features = ["native-tls
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
 sha2 = "0.11"
 whisper-rs = { version = "0.16", default-features = false }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+fs4 = "1.1.1"
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

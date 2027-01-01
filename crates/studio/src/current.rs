@@ -31,8 +31,13 @@ pub fn recent() -> Vec<PathBuf> {
 
 /// A project file in the home folder whose name is not taken yet.
 pub fn unused(name: &str) -> PathBuf {
-    let file = |n: u32| home().join(if n == 1 { format!("{name}.json") } else { format!("{name} {n}.json") });
-    (1..).map(file).find(|p| !p.exists()).unwrap_or_else(|| file(1))
+    free(name, |n| home().join(format!("{n}.json")))
+}
+
+/// `name`, or with a number after it, for which `path` gives one that is not there yet.
+pub fn free(name: &str, path: impl Fn(&str) -> PathBuf) -> PathBuf {
+    let numbered = (2..10_000).map(|n| path(&format!("{name} {n}")));
+    std::iter::once(path(name)).chain(numbered).find(|p| !p.exists()).unwrap_or_else(|| path(name))
 }
 
 /// Choices that belong to the user, not to a project.
