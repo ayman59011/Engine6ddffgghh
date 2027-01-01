@@ -2,7 +2,7 @@
 use super::lang::{layer_name, rtl, t};
 use super::theme::*;
 use super::widgets::*;
-use super::{catalog, icons, lock, update, App};
+use super::{catalog, icons, library, lock, update, App};
 use crate::{edited, facts::Facts, files};
 use eframe::egui::{self, Id, Ui};
 use studio_core::*;
@@ -429,7 +429,7 @@ impl App {
                     self.change(c);
                 }
             }
-            self.track(ui, l, Prop::Volume, t("تدرّج الصوت", "Volume over time"), (0.0, 200.0, 100.0), 100.0, "%");
+            self.track(ui, l, Prop::Volume, t("تدرّج الصوت", "Volume keys"), (0.0, 200.0, 100.0), 100.0, "%");
             let mut speed = l.speed;
             if number(ui, t("السرعة", "Speed"), &mut speed, 0.25..=4.0, 1.0, "x") {
                 self.change(Command::SetClip {
@@ -511,6 +511,9 @@ impl App {
 
     /// What is behind the people in a picture or video: taken out, or blurred.
     fn people(&mut self, ui: &mut Ui, l: &Layer) {
+        let file = library::file_of(l).map(|p| self.store.dir().join(p));
+        let facts = file.filter(|_| l.cutout.is_some()).and_then(|f| self.thumbs.facts(&f));
+        let short = facts.is_some_and(|f| f.seconds > 0.0 && edited::cut_short(l, f.seconds));
         section(ui, t("خلفية الأشخاص", "Behind people"), true, |ui| {
             let Some(before) = &l.cutout else {
                 hint(
@@ -549,6 +552,21 @@ impl App {
                 });
                 return;
             };
+            if short {
+                hint(ui, t("تغيّر المقطع وصار يعرض جزءًا لم يُقصّ", "The clip now shows a part that is not cut out yet"));
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    let about = Tip(
+                        t("إكمال القص", "Cut out the rest"),
+                        t("يعيد البحث عن الأشخاص في المقطع كله", "Finds the people again in the whole clip"),
+                        "",
+                    );
+                    let width = ui.available_width();
+                    if button(ui, Some(icons::USER), about.0, true, width, about).clicked() {
+                        let name = t("يقصّ الأشخاص", "Cutting out people");
+                        self.start_work(l.id, edited::Kind::People(before.blur), name, ui.ctx().clone());
+                    }
+                });
+            }
             let mut c = before.clone();
             let mut soft = c.blur >= 2.0;
             let ways = [(false, t("بلا خلفية", "No background")), (true, t("خلفية مموّهة", "Blurred"))];

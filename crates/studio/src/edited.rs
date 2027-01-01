@@ -18,20 +18,31 @@ pub struct Made {
     path: PathBuf,
     from: f32,
     to: f32,
+    /// Seconds in the whole of `of`.
+    length: f32,
 }
 
-/// The part of its file that a layer plays.
-fn span(l: &Layer) -> (f32, f32) {
-    let at = |t| l.source_time(t).unwrap_or(0.0);
+/// The part of its file, `length` seconds long, that a layer plays.
+fn span(l: &Layer, length: f32) -> (f32, f32) {
+    // After the end of the file its last frame stays.
+    let at = |t| l.source_time(t).unwrap_or(0.0).min(length);
     let (a, b) = (at(l.start), at(l.end));
     (a.min(b), a.max(b))
+}
+
+/// Whether a layer plays a part of its video that its cut-out does not have.
+/// The video is `length` seconds long.
+pub fn cut_short(l: &Layer, length: f32) -> bool {
+    let (Some(c), Content::Video { .. }) = (&l.cutout, &l.content) else { return false };
+    let (a, b) = span(l, length);
+    a < c.from - 0.1 || b > c.to + 0.1
 }
 
 impl Made {
     /// The command that gives it to the layer, or None if the layer now plays something else.
     pub fn replace(&self, l: &Layer, base: &Path) -> Option<Command> {
         let (Content::Video { path, .. } | Content::Image { path }) = &l.content else { return None };
-        let (a, b) = span(l);
+        let (a, b) = span(l, self.length);
         if base.join(path) != self.of || a < self.from - 0.01 || b > self.to + 0.01 {
             return None;
         }
@@ -39,7 +50,13 @@ impl Made {
         Some(match self.kind {
             Kind::Steady(_) => Command::Relink { id: l.id, path, skipped: self.from },
             Kind::People(blur) => {
-                let cutout = Cutout { path, from: self.from, to: self.to, blur, edge: 0.0 };
+                let cutout = Cutout {
+                    path,
+                    from: self.from,
+                    to: self.to,
+                    blur,
+                    edge: l.cutout.as_ref().map_or(0.0, |c| c.edge),
+                };
                 Command::SetCutout { id: l.id, cutout: Some(cutout) }
             }
         })
@@ -55,15 +72,15 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
         _ => return Err("only a video can be worked on like this".into()),
     };
     let of = base.join(path);
-    let (mut from, mut to) = (0.0, 0.0);
+    let (mut from, mut to, mut length) = (0.0, 0.0, f32::INFINITY);
     if !picture {
         let info = media::probe(&of)?;
-        let (a, b) = span(l);
-        // A little more on both sides, so that the clip can still be stretched.
-        (from, to) = ((a - 2.0).max(0.0), b + 2.0);
         if info.duration > 0.0 {
-            to = to.min(info.duration);
+            length = info.duration;
         }
+        let (a, b) = span(l, length);
+        // A little more on both sides, so that the clip can still be stretched.
+        (from, to) = ((a - 2.0).max(0.0), (b + 2.0).min(length));
         if to - from < 0.1 {
             return Err("this clip is too short".into());
         }
@@ -81,5 +98,39 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
         Kind::People(_) if picture => cutout::picture(&of, &out)?,
         Kind::People(_) => cutout::video(&of, from, to, &out, tell)?,
     }
-    Ok(Made { kind, of, path: out, from, to })
+    Ok(Made { kind, of, path: out, from, to, length })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finished_file_goes_to_a_clip_that_it_covers() {
+        let layer: Layer = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "a", "start": 0.0, "end": 4.0,
+            "content": { "type": "video", "path": "a.mp4", "offset": 5.0 },
+        }))
+        .unwrap();
+        let base = Path::new("/p");
+        let made = |to, length| Made {
+            kind: Kind::People(0.0),
+            of: base.join("a.mp4"),
+            path: base.join("edited/a.mp4"),
+            from: 3.0,
+            to,
+            length,
+        };
+        let cutout = |m: Made| match m.replace(&layer, base) {
+            Some(Command::SetCutout { cutout: Some(c), .. }) => Some(c),
+            _ => None,
+        };
+        assert!(cutout(made(11.0, 60.0)).is_some());
+        assert!(cutout(made(8.0, 60.0)).is_none(), "seconds 8 to 9 are missing");
+        // The file ends before the clip does.
+        let c = cutout(made(8.0, 8.0)).unwrap();
+        assert!(c.path.ends_with("a.mp4") && !c.path.starts_with('/'));
+        let layer = Layer { cutout: Some(c), ..layer.clone() };
+        assert!(!cut_short(&layer, 8.0) && cut_short(&layer, 60.0));
+    }
 }
