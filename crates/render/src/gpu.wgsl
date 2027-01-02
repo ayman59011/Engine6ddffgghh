@@ -47,6 +47,8 @@ fn grey(c: vec3<f32>) -> f32 { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 fn entry(i: u32) -> vec3<f32> { return vec3(table[i * 3u], table[i * 3u + 1u], table[i * 3u + 2u]); }
 
+fn curve(i: u32, part: f32) -> f32 { return table[i] + (table[i + 1u] - table[i]) * part; }
+
 // The same effects and numbers as in effects.rs.
 @compute @workgroup_size(8, 8)
 fn pixels(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -149,10 +151,9 @@ fn pixels(@builtin(global_invocation_id) id: vec3<u32>) {
         case 21u: {
             let at = min(c * 255.0, vec3(255.0));
             let i = min(vec3<u32>(at), vec3(254u));
-            for (var n = 0u; n < 3u; n++) {
-                let own = n * 256u + i[n];
-                c[n] = table[own] + (table[own + 1u] - table[own]) * (at[n] - f32(i[n]));
-            }
+            let part = at - vec3<f32>(i);
+            // Without a loop, as DirectX does not write to a place in a vector by its number.
+            c = vec3(curve(i.x, part.x), curve(256u + i.y, part.y), curve(512u + i.z, part.z));
         }
         // A table of colours, mixed from the eight nearest.
         case 22u: {

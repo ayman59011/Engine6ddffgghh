@@ -123,8 +123,8 @@ fn the_card_draws_what_the_processor_draws() {
         let own = draw(false);
         assert_eq!(gpu::given(), before);
         let card = draw(true);
-        assert!(gpu::given() > before, "{name}: the card was not used");
         assert_eq!(gpu::trouble(), None, "{name}");
+        assert!(gpu::given() > before, "{name}: the card was not used");
         assert_eq!((own.width(), own.height()), (card.width(), card.height()));
         let apart = |a: &u8, b: &u8| a.abs_diff(*b) as f64;
         let sum: f64 = own.data().iter().zip(card.data()).map(|(a, b)| apart(a, b)).sum();
