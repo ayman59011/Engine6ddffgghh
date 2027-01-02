@@ -17,6 +17,7 @@ mod follow;
 mod graphics;
 mod mcp;
 mod news;
+mod own;
 mod pack;
 mod report;
 mod rhythm;

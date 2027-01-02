@@ -18,6 +18,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
     assert_eq!(
         names,
         [
+            "add_my_template",
             "add_sound",
             "add_sticker",
             "caption_speech",

@@ -304,6 +304,11 @@ pub enum Command {
         name: Option<String>,
     },
     /// Copies a page with everything on it and opens the copy. Returns its id.
+    /// Pages of another project, as they are. Their files must already be where the pages say.
+    #[schemars(skip)]
+    InsertPages {
+        pages: Vec<Page>,
+    },
     DuplicatePage {
         id: u64,
     },
@@ -1207,6 +1212,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         }
         Command::SetDesign { on } => p.design = on,
         Command::AddPage { name } => return pages::add(p, name).map(Some),
+        Command::InsertPages { pages } => return pages::insert(p, pages).map(Some),
         Command::DuplicatePage { id } => return pages::duplicate(p, id).map(Some),
         Command::RemovePage { id } => pages::remove(p, id)?,
         Command::MovePage { id, index } => pages::rearrange(p, id, index)?,

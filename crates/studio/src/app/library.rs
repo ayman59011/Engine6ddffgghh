@@ -3,7 +3,7 @@ use super::lang::{rtl, t};
 use super::theme::*;
 use super::widgets::*;
 use super::{catalog, icons, lock, App, Kind, Section, Tools};
-use crate::{facts, files, rhythm};
+use crate::{facts, files, own, rhythm};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Id, Rect, Sense, Ui};
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -25,6 +25,10 @@ pub struct State {
     whole_project: bool,
     /// Which of `catalog::template_groups` is shown.
     group: usize,
+    /// The user's own templates, and when they were looked for.
+    own: Option<(f64, Vec<own::Own>)>,
+    /// The one that is about to be deleted.
+    doomed: Option<own::Own>,
     pub(super) shelf: super::shelf::State,
 }
 
@@ -46,6 +50,8 @@ impl Default for State {
             title: String::new(),
             whole_project: false,
             group: 0,
+            own: None,
+            doomed: None,
             shelf: Default::default(),
         }
     }
@@ -845,8 +851,12 @@ impl App {
     fn templates_section(&mut self, ui: &mut Ui) {
         title(ui, t("القوالب", "Templates"));
         let groups = catalog::template_groups();
-        let names: Vec<(usize, &str)> = groups.iter().enumerate().map(|(i, g)| (i, g.0)).collect();
+        let mut names: Vec<(usize, &str)> = groups.iter().enumerate().map(|(i, g)| (i, g.0)).collect();
+        names.push((groups.len(), t("قوالبي", "Mine")));
         segmented(ui, &mut self.library.group, &names);
+        if self.library.group >= groups.len() {
+            return self.own_templates(ui);
+        }
         let slides = self.library.group == groups.len() - 1;
         hint(ui, t("اكتب العنوان ثم اختر التصميم", "Type the title, then pick a design"));
         let options = super::edit::Options { hint: t("العنوان", "Title"), ..Default::default() };
@@ -895,6 +905,87 @@ impl App {
         self.selected.clear();
         // To where all of it has come in.
         self.seek((at.unwrap_or(0.0) + 2.4).min(self.project.duration - 0.1));
+    }
+
+    /// Designs that the user kept to use again.
+    fn own_templates(&mut self, ui: &mut Ui) {
+        hint(ui, t("احفظ التصميم المفتوح لتستخدمه في أي مشروع", "Keep the open design to use in any project"));
+        let options =
+            super::edit::Options { hint: t("اسم القالب", "Name of the template"), ..Default::default() };
+        self.fields.show(ui, Id::unique("own template"), &mut self.library.title, options);
+        let about = Tip(
+            t("احفظ قالبًا", "Keep as a template"),
+            t("يحفظ كل الصفحات مع صورها وخطوطها على جهازك", "Keeps every page with its pictures and fonts"),
+            "",
+        );
+        let something = self.project.all_layers().next().is_some();
+        let (width, free) = (ui.available_width(), self.work.is_none() && something);
+        ui.add_enabled_ui(free, |ui| {
+            if button(ui, Some(icons::SAVE), about.0, true, width, about).clicked() {
+                let typed = self.library.title.trim();
+                let name = if typed.is_empty() { self.project.name.clone() } else { typed.to_string() };
+                self.library.title.clear();
+                self.keep_template(name, ui.ctx().clone());
+            }
+        });
+        let now = ui.input(|i| i.time);
+        if self.library.own.as_ref().is_none_or(|(when, _)| now - when > 2.0) {
+            self.library.own = Some((now, own::list()));
+        }
+        let all = self.library.own.as_ref().map(|o| o.1.clone()).unwrap_or_default();
+        if all.is_empty() {
+            return hint(ui, t("لا توجد قوالب محفوظة بعد", "Nothing is kept yet"));
+        }
+        ui.add_space(4.0);
+        let places = [(false, t("صفحة جديدة هنا", "New page here")), (true, t("مشروع جديد", "New project"))];
+        segmented(ui, &mut self.library.whole_project, &places);
+        if let Some(one) = self.library.doomed.clone() {
+            notice(ui, RAISED, |ui| {
+                label(ui, t("حذف هذا القالب؟", "Delete this template?"), 13.0, TEXT);
+                label(ui, &one.name, 12.5, WEAK);
+                row(ui, 30.0, |ui| {
+                    let about = Tip(t("احذف", "Delete"), t("لا يمكن التراجع عن الحذف", "This cannot be undone"), "");
+                    if button(ui, Some(icons::DELETE), about.0, true, 0.0, about).clicked() {
+                        if let Err(e) = own::remove(&one) {
+                            self.fail(e);
+                        }
+                        (self.library.doomed, self.library.own) = (None, None);
+                    }
+                    let no = t("إلغاء", "Cancel");
+                    if button(ui, None, no, false, 0.0, Tip(no, "", "")).clicked() {
+                        self.library.doomed = None;
+                    }
+                });
+            });
+        }
+        let mut add = None;
+        grid(ui, all.len(), 118.0, 92.0, |ui, i, rect, response| {
+            let one = &all[i];
+            card(ui, rect, &response, self.thumbs.file(&one.picture, 0.0, 0, 1), &one.name, false);
+            let corner = Rect::from_min_size(pos2(rect.max.x - 28.0, rect.min.y + 4.0), vec2(24.0, 24.0));
+            if ui.rect_contains_pointer(rect) {
+                let away = ui.interact(corner, response.id.with("delete"), Sense::click());
+                ui.painter().rect_filled(corner, 6.0, if away.hovered() { HOVER } else { PANEL });
+                paint_icon(ui.painter(), corner.center(), icons::DELETE, 14.0, TEXT);
+                let away = tip(away, Tip(t("حذف القالب", "Delete the template"), "", ""));
+                if away.clicked() {
+                    self.library.doomed = Some(one.clone());
+                    return;
+                }
+            }
+            if response.clicked() {
+                add = Some(one.file.clone());
+            }
+        });
+        let Some(file) = add else { return };
+        if self.work.is_some() || self.export.is_some() {
+            return self.note(t("انتظر حتى ينتهي العمل الجاري", "Wait for the work in progress"));
+        }
+        if self.library.whole_project {
+            self.unpack(file, ui.ctx().clone());
+        } else {
+            self.add_own(file, ui.ctx().clone());
+        }
     }
 
     fn template_title(&self, name: &str) -> String {

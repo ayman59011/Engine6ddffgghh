@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, follow, rhythm, shelf, speech, voice};
+use crate::{current, edited, facts, files, follow, own, rhythm, shelf, speech, voice};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -256,6 +256,12 @@ fn twice() -> u32 {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Mine {
+    /// A name from `my_templates` in get_project.
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct New {
     /// Letters, digits, spaces, '-' and '_'.
     name: String,
@@ -322,6 +328,10 @@ pub fn list(outside: bool) -> Vec<Tool> {
              music the app generates, and recorded songs listed as CC0, which are downloaded from huggingface.co.",
         ),
         tool::<AddSticker>("add_sticker", "Add a ready sticker picture. Without a name it lists them all."),
+        tool::<Mine>(
+            "add_my_template",
+            "Add a template that the user kept, as new pages after the open one. An empty project takes it in place.",
+        ),
         tool::<Export>(
             "export",
             "Export the project to MP4 (with sound), GIF, PNG, PDF (every page), MP3 or WAV, in one or several \
@@ -375,7 +385,8 @@ fn describe(store: &Store) -> Answer {
         Err(e) => json!({ "path": path, "error": e }),
     };
     let media: Vec<_> = p.media.iter().map(facts).collect();
-    text(json!({ "file": store.path, "project": p, "media": media, "templates": templates, "fonts": fonts }))
+    text(json!({ "file": store.path, "project": p, "media": media, "templates": templates,
+        "my_templates": own::list().into_iter().map(|o| o.name).collect::<Vec<_>>(), "fonts": fonts }))
 }
 
 /// Runs a tool. Setting `stop` ends an export or a transcription early.
@@ -548,6 +559,13 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             }
             let (_, created) = store.edit(vec![command])?;
             text(json!({ "id": created.last() }))
+        }
+        "add_my_template" => {
+            let args: Mine = read(args)?;
+            let one = own::list().into_iter().find(|o| o.name == args.name).ok_or("the user has no such template")?;
+            let ready = own::ready(&one.file, store.dir(), &mut |_| !stop.load(Ordering::Relaxed))?;
+            let (p, _) = store.edit(ready.commands(&store.load()?))?;
+            text(json!({ "page": p.page, "layers": p.layers.len() }))
         }
         "caption_speech" => {
             let args: Speech = read(args)?;

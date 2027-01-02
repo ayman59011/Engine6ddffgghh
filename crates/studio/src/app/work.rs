@@ -5,12 +5,12 @@ use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
-use crate::{bring, follow, shelf, voice};
+use crate::{bring, follow, own, shelf, voice};
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use studio_core::{pages, Project};
+use studio_core::{pages, Command, Project};
 
 enum Done {
     File(edited::Made),
@@ -19,6 +19,9 @@ enum Done {
     Said(voice::Spoken, f32, bool),
     /// Pages of a PDF.
     Pages(bring::Brought),
+    /// A template of the user was kept.
+    Kept,
+    Own(own::Ready),
     /// A sound, its key, and where it goes; None only to hear it.
     Sound(shelf::Ready, String, Option<(u64, f32)>),
 }
@@ -63,6 +66,17 @@ impl App {
     pub(super) fn start_bringing(&mut self, file: PathBuf, pages: std::ops::Range<usize>, ctx: egui::Context) {
         let name = t("يجهّز صفحات PDF", "Reading the PDF");
         self.work_on(0, name, ctx, move |p, base, tell| bring::pages(p, base, &file, pages, tell).map(Done::Pages));
+    }
+
+    pub(super) fn keep_template(&mut self, name: String, ctx: egui::Context) {
+        self.flush();
+        let about = t("يحفظ القالب", "Saving the template");
+        self.work_on(0, about, ctx, move |p, base, tell| own::save(p, base, &name, tell).map(|_| Done::Kept));
+    }
+
+    pub(super) fn add_own(&mut self, file: PathBuf, ctx: egui::Context) {
+        let about = t("يضيف القالب", "Adding the template");
+        self.work_on(0, about, ctx, move |_, base, tell| own::ready(&file, base, tell).map(Done::Own));
     }
 
     /// Gets a sound to hear it, or to add it at the playhead.
@@ -135,7 +149,17 @@ impl App {
                 return self.fail(e);
             }
             Ok(Done::Said(spoken, at, subtitles)) => return self.put_speech(&spoken, at, subtitles, same),
-            Ok(Done::Pages(brought)) => return self.put_pages(&brought, same),
+            Ok(Done::Kept) => {
+                return self.toast(Kind::Good, t("حُفظ في «قوالبي»", "Kept under My templates"), None);
+            }
+            Ok(Done::Own(ready)) => {
+                let text = t("أُضيف القالب في صفحة جديدة", "The template was added as a new page");
+                return self.put_new_pages(text, same, |p, _| ready.commands(p));
+            }
+            Ok(Done::Pages(brought)) => {
+                let text = t("أُضيفت الصفحات. اكتب وارسم فوقها", "The pages were added. Write and draw over them");
+                return self.put_new_pages(text, same, |p, base| brought.commands(p, base));
+            }
             Ok(Done::Sound(ready, key, None)) => return self.hear(&ready, key),
             Ok(Done::Sound(ready, _, Some((page, at)))) => return self.put_sound(&ready, page, at, same),
             Ok(Done::Path(found)) => return self.go_along(&found, id, there),
@@ -187,17 +211,16 @@ impl App {
         }
     }
 
-    fn put_pages(&mut self, brought: &bring::Brought, same: bool) {
+    fn put_new_pages(&mut self, text: &str, same: bool, make: impl FnOnce(&Project, &Path) -> Vec<Command>) {
         if !same {
             return self.note(t("تغيّر المشروع، فلم تُضف الصفحات", "The project changed, so the pages were not added"));
         }
         self.flush();
-        let commands = brought.commands(&self.project, self.store.dir());
+        let commands = make(&self.project, self.store.dir());
         if self.change_all(commands).is_some() {
             self.flush();
             self.selected.clear();
             self.seek(0.0);
-            let text = t("أُضيفت الصفحات. اكتب وارسم فوقها", "The pages were added. Write and draw over them");
             self.toast(Kind::Good, text, None);
         }
     }

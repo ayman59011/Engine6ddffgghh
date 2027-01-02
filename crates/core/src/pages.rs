@@ -68,6 +68,14 @@ impl Project {
         (self.duration, self.background, self.layers, self.camera) = (duration, background, layers, camera);
     }
 
+    /// All pages in their order.
+    pub fn into_pages(mut self) -> Vec<Page> {
+        let at = self.page_index();
+        let open = self.shut();
+        self.pages.insert(at, open);
+        self.pages
+    }
+
     /// Runs `f` on all pages in their order, and opens the page that it returns.
     fn arrange(&mut self, f: impl FnOnce(&mut Vec<Page>, usize) -> usize) {
         let at = self.page_index();
@@ -197,28 +205,68 @@ pub(crate) fn duplicate(p: &mut Project, id: u64) -> Result<u64, String> {
     let first = p.next_id;
     p.arrange(|all, _| {
         let mut copy = all[i].clone();
-        copy.id = first;
-        // Every number that names a layer, a row or a group gets a new one, the same for the same.
-        let mut new: Vec<(u64, u64)> = Vec::new();
-        let mut renew = |old: &mut u64| {
-            if *old != 0 {
-                let next = first + 1 + new.len() as u64;
-                let known = new.iter().find(|n| n.0 == *old).map(|n| n.1);
-                if known.is_none() {
-                    new.push((*old, next));
-                }
-                *old = known.unwrap_or(next);
-            }
-        };
-        for l in &mut copy.layers {
-            [&mut l.id, &mut l.track, &mut l.group, &mut l.follows].into_iter().for_each(&mut renew);
-        }
+        renumber(&mut copy, first);
         all.insert(i + 1, copy);
         i + 1
     });
+    free_number(p, first);
+    Ok(first)
+}
+
+/// Adds pages from another project after the open one, or in place of an empty project, and opens the first.
+pub(crate) fn insert(p: &mut Project, mut pages: Vec<Page>) -> Result<u64, String> {
+    let fresh = p.layers.is_empty() && p.pages.is_empty();
+    if pages.is_empty() {
+        return Err("there are no pages to add".into());
+    }
+    if p.pages.len() + 1 + pages.len() > MAX_PAGES + fresh as usize {
+        return Err(format!("a project has at most {MAX_PAGES} pages"));
+    }
+    let side = |v: u32| (1..=MAX_SIDE).contains(&v);
+    if !pages.iter().all(|q| side(q.width) && side(q.height) && (0.0..=MAX_SECONDS).contains(&q.duration)) {
+        return Err("the size or length of a page is out of range".into());
+    }
+    let first = p.next_id;
+    let mut next = first;
+    for page in &mut pages {
+        next = renumber(page, next);
+    }
+    p.arrange(|all, open| {
+        let at = if fresh { 0 } else { open + 1 };
+        if fresh {
+            all.clear();
+        }
+        all.splice(at..at, pages);
+        at
+    });
+    free_number(p, next);
+    Ok(first)
+}
+
+/// Gives the page this number and everything on it numbers after it. Returns the next free one.
+fn renumber(copy: &mut Page, first: u64) -> u64 {
+    copy.id = first;
+    // Every number that names a layer, a row or a group gets a new one, the same for the same.
+    let mut new: Vec<(u64, u64)> = Vec::new();
+    let mut renew = |old: &mut u64| {
+        if *old != 0 {
+            let next = first + 1 + new.len() as u64;
+            let known = new.iter().find(|n| n.0 == *old).map(|n| n.1);
+            if known.is_none() {
+                new.push((*old, next));
+            }
+            *old = known.unwrap_or(next);
+        }
+    };
+    for l in &mut copy.layers {
+        [&mut l.id, &mut l.track, &mut l.group, &mut l.follows].into_iter().for_each(&mut renew);
+    }
+    first + 1 + new.len() as u64
+}
+
+fn free_number(p: &mut Project, first: u64) {
     let largest = p.layers.iter().flat_map(|l| [l.id, l.track, l.group, l.follows]).max();
     p.next_id = largest.unwrap_or(0).max(first) + 1;
-    Ok(first)
 }
 
 pub(crate) fn remove(p: &mut Project, id: u64) -> Result<(), String> {

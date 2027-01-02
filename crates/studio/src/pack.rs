@@ -45,7 +45,7 @@ fn is_plain(name: &str) -> bool {
         && !name.contains(bad)
 }
 
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     let clean: String = name.chars().map(|c| if is_plain(&format!("a{c}a")) { c } else { '_' }).collect();
     let clean = clean.trim_end_matches(['.', ' ']);
     if is_plain(clean) {
