@@ -127,6 +127,7 @@ fn step(name: &str, args: &serde_json::Value) -> (char, String) {
             },
         ),
         "steady" => plain(icons::VIDEO, t("يثبّت الاهتزاز", "Taking out the shake")),
+        "retouch_skin" => plain(icons::USER, t("يجمّل البشرة", "Retouching skin")),
         "cut_out_people" => plain(icons::USER, t("يقصّ الأشخاص", "Cutting out people")),
         "remove_object" => plain(icons::ERASER, t("يحذف عنصرًا", "Removing something")),
         "enlarge" => plain(icons::ZOOM_IN, t("يرفع الدقة", "Raising the resolution")),

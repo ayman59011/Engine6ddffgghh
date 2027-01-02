@@ -1,4 +1,5 @@
 //! Pictures are decoded in Rust. Video and sound go through the ffmpeg program.
+use crate::cutout::Find;
 use crate::vector;
 use std::collections::HashMap;
 use std::io::Read;
@@ -241,8 +242,9 @@ pub fn frame_number(seconds: f32, fps: u32) -> u64 {
     (seconds as f64 * fps as f64 + 1e-3).floor() as u64
 }
 
-/// Marks the decoder of a layer's cut-out, next to that of its video.
+/// Mark the decoders of a layer's cut-out and skin, next to that of its video.
 const CUTOUT: u64 = 1 << 63;
+const SKIN: u64 = 1 << 62;
 
 /// Frames read together when a video plays backwards.
 const BACKWARDS: u64 = 12;
@@ -280,8 +282,8 @@ fn scaled(v: u32, density: f32) -> u32 {
 impl Media {
     /// Closes the decoders of other layers.
     pub fn keep(&mut self, wanted: impl Fn(u64) -> bool) {
-        self.videos.retain(|id, _| wanted(*id & !CUTOUT));
-        self.batches.retain(|id, _| wanted(*id & !CUTOUT));
+        self.videos.retain(|id, _| wanted(*id & !(CUTOUT | SKIN)));
+        self.batches.retain(|id, _| wanted(*id & !(CUTOUT | SKIN)));
     }
 
     /// The picture at `density` times its size.
@@ -338,9 +340,11 @@ impl Media {
     }
 
     /// The cut-out that goes with a picture or a frame of this size.
+    #[allow(clippy::too_many_arguments)]
     pub fn cutout(
         &mut self,
         layer: u64,
+        what: Find,
         path: &Path,
         want: Option<u64>,
         fps: u32,
@@ -355,7 +359,8 @@ impl Media {
         if !path.is_file() {
             return Err(format!("file not found: {}", path.display()));
         }
-        self.frame(layer | CUTOUT, path, want, fps, size, backwards)
+        let mark = if what == Find::People { CUTOUT } else { SKIN };
+        self.frame(layer | mark, path, want, fps, size, backwards)
     }
 
     fn frame(

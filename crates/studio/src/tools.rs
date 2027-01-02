@@ -135,6 +135,21 @@ struct Steady {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Retouch {
+    /// A video or picture layer.
+    id: u64,
+    /// 0 to 1: how much small marks and wrinkles are softened. 0.45 looks natural; more than 0.8 looks made up.
+    #[serde(default = "studio_core::Skin::smooth")]
+    smooth: f32,
+    /// 0 to 1: how much red and pale patches come close to the colour around them.
+    #[serde(default = "studio_core::Skin::even")]
+    even: f32,
+    /// -1 to 1: darker or lighter skin light.
+    #[serde(default = "studio_core::Skin::light")]
+    light: f32,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct People {
     /// A video or picture layer.
     id: u64,
@@ -329,6 +344,11 @@ pub fn list(outside: bool) -> Vec<Tool> {
             "Take out or blur what is behind the people in a video or picture layer, without a green screen. \
              Takes a while: several times the length of a video. Steady a shaky video first.",
         ),
+        tool::<Retouch>(
+            "retouch_skin",
+            "Soften the skin of the people in a video or picture layer, even its colour and light it. Eyes, lips, \
+             hair, clothes and shapes stay. Takes a while for a video. Later changes need only the set_skin command.",
+        ),
         tool::<Track>(
             "track",
             "Follow something that moves in a video clip, and make a text, picture, shape or the clip's free mask \
@@ -475,7 +495,8 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             store.edit(vec![command])?;
             text(json!({ "clips_on_a_beat": met }))
         }
-        "steady" | "cut_out_people" | "remove_object" | "enlarge" => {
+        "steady" | "cut_out_people" | "retouch_skin" | "remove_object" | "enlarge" => {
+            let mut amounts = None;
             let (id, kind) = if name == "steady" {
                 let args: Steady = read(args)?;
                 (args.id, edited::Kind::Steady(args.smooth.clamp(1, 200)))
@@ -497,6 +518,11 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
                 let t = if matches!(l.content, Content::Image { .. }) { l.start } else { args.t };
                 let mark = studio_render::remove::Mark { loops: vec![args.points], strokes: Vec::new() };
                 (args.id, edited::Kind::Without(mark, t))
+            } else if name == "retouch_skin" {
+                let args: Retouch = read(args)?;
+                let part = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+                amounts = Some((part(args.smooth), part(args.even), args.light.clamp(-1.0, 1.0)));
+                (args.id, edited::Kind::Skin)
             } else {
                 let args: People = read(args)?;
                 (args.id, edited::Kind::People(args.blur.clamp(0.0, 100.0)))
@@ -505,7 +531,10 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             let made = edited::make(&store.load()?, store.dir(), id, kind, go_on)?;
             let p = with_layer(store, id)?;
             let command = p.layer(id).and_then(|l| made.replace(l, store.dir()));
-            let command = command.ok_or("the clip changed meanwhile and was left as it is")?;
+            let mut command = command.ok_or("the clip changed meanwhile and was left as it is")?;
+            if let (Command::SetSkin { skin: Some(s), .. }, Some(a)) = (&mut command, amounts) {
+                (s.smooth, s.even, s.light) = a;
+            }
             store.edit(pages::on_page_of(&store.load()?, id, vec![command]))?;
             text(json!({ "done": id }))
         }

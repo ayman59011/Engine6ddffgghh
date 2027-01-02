@@ -545,6 +545,9 @@ fn a_larger_version_keeps_its_size_on_the_canvas() {
     let id = video(&mut p, 0.0, 9.0);
     let cutout = Cutout { path: "who.mp4".into(), from: 2.0, to: 9.0, blur: 10.0, edge: 0.0 };
     apply(&mut p, Command::SetCutout { id, cutout: Some(cutout) }).unwrap();
+    let skin = Skin { path: "skin.mp4".into(), from: 2.0, to: 9.0, smooth: 0.6, even: 0.3, light: 0.0 };
+    apply(&mut p, Command::SetSkin { id, skin: Some(skin.clone()) }).unwrap();
+    assert!(p.paths_mut().iter().any(|p| *p == "skin.mp4"));
     apply(&mut p, Command::SetEffects { id, effects: vec![Effect::Blur { radius: 6.0 }] }).unwrap();
     let scale = p.layer(id).unwrap().scale.value;
     let old = serde_json::json!({ "op": "relink", "id": id, "path": "b.mp4", "skipped": 0.0 });
@@ -553,8 +556,16 @@ fn a_larger_version_keeps_its_size_on_the_canvas() {
     let l = p.layer(id).unwrap();
     assert_eq!(l.scale.value, scale / 2.0);
     assert_eq!(l.effects, [Effect::Blur { radius: 12.0 }]);
+    let s = l.skin.as_ref().unwrap();
+    assert_eq!((s.from, s.to, s.smooth), (0.5, 7.5, 0.6));
     let c = l.cutout.as_ref().unwrap();
     assert_eq!((c.from, c.to, c.blur), (0.5, 7.5, 20.0));
+    // Another file with the same size may show other things.
+    let mut other = p.clone();
+    apply(&mut other, Command::Relink { id, path: "c.mp4".into(), skipped: 0.0, larger: 1.0 }).unwrap();
+    assert!(other.layer(id).unwrap().skin.is_none() && other.layer(id).unwrap().cutout.is_none());
+    let bad = |smooth, light| Command::SetSkin { id, skin: Some(Skin { smooth, light, ..skin.clone() }) };
+    assert!(apply(&mut p, bad(1.2, 0.0)).is_err() && apply(&mut p, bad(0.0, f32::NAN)).is_err());
     let none = Command::Relink { id, path: "c.mp4".into(), skipped: 0.0, larger: 0.0 };
     assert!(apply(&mut p, none).is_err());
 }

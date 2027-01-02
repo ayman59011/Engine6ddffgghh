@@ -21,6 +21,7 @@ pub mod remove;
 mod shapes;
 pub mod sheets;
 mod sizes;
+mod skin;
 mod space;
 pub mod speed;
 pub mod steady;
@@ -37,6 +38,7 @@ pub use film::{export_film, film_length, Film, Turn};
 pub use pdf::{export_pdf, export_pictures, sharpness};
 pub use sizes::{export_sizes, resized, Covering};
 
+use cutout::Find;
 use rayon::prelude::*;
 use space::Place;
 use std::collections::HashMap;
@@ -89,6 +91,7 @@ struct Key {
     /// What was rubbed out shows faintly.
     ghost: bool,
     cutout: Option<Cutout>,
+    skin: Option<Skin>,
     effects: Vec<Effect>,
     style: Style,
     text_style: TextStyle,
@@ -112,6 +115,7 @@ impl Key {
             && self.erased == o.erased
             && self.ghost == o.ghost
             && self.cutout == o.cutout
+            && self.skin == o.skin
             && self.text_style == o.text_style
             && self.gradient == o.gradient
     }
@@ -257,6 +261,7 @@ impl Renderer {
             ghost: self.ghost == Some(layer.id),
             outline: layer.outline.as_ref().map(|o| Outline { points: o.at(t), keys: Vec::new(), ..*o }),
             cutout: layer.cutout.clone(),
+            skin: layer.skin.clone(),
             effects: layer.effects.clone(),
             style: layer.style.clone(),
             text_style: layer.text_style.clone(),
@@ -319,13 +324,21 @@ impl Renderer {
         key.content = layer.content.clone();
 
         let Some(mut picture) = self.source(layer, &key, p.fps)? else { return Ok(None) };
-        if let Some(c) = &layer.cutout {
+        // The grey file with the people or the skin, at this moment.
+        let size = (picture.width(), picture.height());
+        let mut grey = |what, path: &str, from: f32, to: f32| {
             let want = layer.source_time(t).map(|at| {
-                let last = media::frame_number((c.to - c.from - 1.0 / cutout::FPS as f32).max(0.0), p.fps);
-                media::frame_number((at - c.from).max(0.0), p.fps).min(last)
+                let last = media::frame_number((to - from - 1.0 / cutout::FPS as f32).max(0.0), p.fps);
+                media::frame_number((at - from).max(0.0), p.fps).min(last)
             });
-            let size = (picture.width(), picture.height());
-            let mask = self.media.cutout(layer.id, &resolve(&self.base, &c.path), want, p.fps, size, layer.reverse)?;
+            self.media.cutout(layer.id, what, &resolve(&self.base, path), want, p.fps, size, layer.reverse)
+        };
+        if let Some(s) = &layer.skin {
+            let mask = grey(Find::Skin, &s.path, s.from, s.to)?;
+            skin::retouch(&mut picture, &mask, s);
+        }
+        if let Some(c) = &layer.cutout {
+            let mask = grey(Find::People, &c.path, c.from, c.to)?;
             effects::cut_out(&mut picture, &mask, c.blur * key.density, c.edge);
         }
         if !layer.erased.is_empty() {

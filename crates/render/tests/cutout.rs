@@ -1,6 +1,7 @@
 //! People are told from what is behind them, in a picture and through a video.
 use studio_core::*;
-use studio_render::{cutout, Renderer};
+use studio_render::cutout::{self, Find};
+use studio_render::Renderer;
 
 /// A public NASA portrait: an astronaut, with a flag and a shuttle behind her.
 const PORTRAIT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/astronaut.jpg");
@@ -34,7 +35,7 @@ fn a_person_stays_and_the_background_goes() {
     let d = std::env::temp_dir().join(format!("studio-cutout-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::copy(PORTRAIT, d.join("a.jpg")).unwrap();
-    cutout::picture(&d.join("a.jpg"), &d.join("a.png")).unwrap();
+    cutout::picture(&d.join("a.jpg"), Find::People, &d.join("a.png")).unwrap();
     let cut = |path: &str, blur| Cutout { path: path.into(), from: 0.5, to: 2.0, blur, edge: 0.0 };
     let image = Content::Image { path: "a.jpg".into() };
     let mut p = project(image, cut("a.png", 0.0));
@@ -65,7 +66,7 @@ fn a_person_stays_and_the_background_goes() {
         parts.push(p);
         true
     };
-    cutout::video(&d.join("v.mp4"), 0.5, 2.0, &d.join("v cut.mp4"), tell).unwrap();
+    cutout::video(&d.join("v.mp4"), Find::People, (0.5, 2.0), &d.join("v cut.mp4"), tell).unwrap();
     assert!(parts.len() > 40 && *parts.last().unwrap() > 0.95);
     let p = project(Content::Video { path: "v.mp4".into(), offset: 0.5, volume: 1.0 }, cut("v cut.mp4", 0.0));
     let mut r = Renderer::new(&d);
@@ -74,7 +75,10 @@ fn a_person_stays_and_the_background_goes() {
         let moved = ((t + 0.5).min(1.96) * 40.0) as i32;
         check(&r.frame(&p, t, 1.0).unwrap(), (moved, 0));
     }
-    assert_eq!(cutout::video(&d.join("v.mp4"), 0.0, 2.0, &d.join("no.mp4"), &mut |_| false).unwrap_err(), "cancelled");
+    assert_eq!(
+        cutout::video(&d.join("v.mp4"), Find::People, (0.0, 2.0), &d.join("no.mp4"), &mut |_| false).unwrap_err(),
+        "cancelled"
+    );
     assert!(!d.join("no.mp4").exists() && !d.join("no.part.mp4").exists());
     std::fs::remove_dir_all(d).unwrap();
 }

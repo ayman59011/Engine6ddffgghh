@@ -880,7 +880,9 @@ impl App {
     fn people(&mut self, ui: &mut Ui, l: &Layer) {
         let file = library::file_of(l).map(|p| self.store.dir().join(p));
         let facts = file.filter(|_| l.cutout.is_some()).and_then(|f| self.thumbs.facts(&f));
-        let short = facts.is_some_and(|f| f.seconds > 0.0 && edited::cut_short(l, f.seconds));
+        let short = facts.is_some_and(|f| {
+            f.seconds > 0.0 && l.cutout.as_ref().is_some_and(|c| edited::cut_short(l, (c.from, c.to), f.seconds))
+        });
         section(ui, t("خلفية الأشخاص", "Behind people"), true, |ui| {
             let Some(before) = &l.cutout else {
                 hint(
@@ -958,6 +960,79 @@ impl App {
             let width = ui.available_width();
             if button(ui, Some(icons::RESET), back.0, false, width, back).clicked() {
                 self.change(Command::SetCutout { id: l.id, cutout: None });
+            }
+        });
+    }
+
+    /// Softer skin on the people in a picture or video.
+    fn skin(&mut self, ui: &mut Ui, l: &Layer) {
+        let file = library::file_of(l).map(|p| self.store.dir().join(p));
+        let facts = file.filter(|_| l.skin.is_some()).and_then(|f| self.thumbs.facts(&f));
+        let short = l.skin.as_ref().zip(facts);
+        let short = short.is_some_and(|(s, f)| f.seconds > 0.0 && edited::cut_short(l, (s.from, s.to), f.seconds));
+        section(ui, t("تجميل البشرة", "Skin retouch"), true, |ui| {
+            let name = t("يجد البشرة", "Finding the skin");
+            let Some(before) = &l.skin else {
+                hint(
+                    ui,
+                    t(
+                        "ينعّم البشرة ويوحّد لونها، وتبقى العينان والشعر وملامح الوجه كما هي. يعمل على جهازك. الفيديو يأخذ عدة أضعاف مدته",
+                        "Softens the skin and evens its colour. Eyes, hair and the shape of the face stay. Works on this computer; a video takes several times its length",
+                    ),
+                );
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    let about = Tip(
+                        t("جمّل البشرة", "Retouch skin"),
+                        t(
+                            "يبدأ بمقدار خفيف طبيعي، ثم تضبطه كما تريد",
+                            "Starts with a light, natural amount that you can adjust",
+                        ),
+                        "",
+                    );
+                    let width = ui.available_width();
+                    if button(ui, Some(icons::USER), about.0, false, width, about).clicked() {
+                        self.start_work(l.id, edited::Kind::Skin, name, ui.ctx().clone());
+                    }
+                });
+                return;
+            };
+            if short {
+                hint(
+                    ui,
+                    t("تغيّر المقطع وصار يعرض جزءًا لم يُجمّل", "The clip now shows a part that is not retouched yet"),
+                );
+                ui.add_enabled_ui(self.work.is_none(), |ui| {
+                    let about = Tip(
+                        t("إكمال التجميل", "Retouch the rest"),
+                        t("يعيد البحث عن البشرة في المقطع كله", "Finds the skin again in the whole clip"),
+                        "",
+                    );
+                    let width = ui.available_width();
+                    if button(ui, Some(icons::USER), about.0, true, width, about).clicked() {
+                        self.start_work(l.id, edited::Kind::Skin, name, ui.ctx().clone());
+                    }
+                });
+            }
+            let mut s = before.clone();
+            let amounts = [
+                (t("التنعيم", "Smooth"), &mut s.smooth, 0.0, studio_core::Skin::smooth()),
+                (t("توحيد اللون", "Even colour"), &mut s.even, 0.0, studio_core::Skin::even()),
+                (t("الإضاءة", "Light"), &mut s.light, -100.0, studio_core::Skin::light()),
+            ];
+            for (label, value, least, usual) in amounts {
+                let mut v = *value * 100.0;
+                if number(ui, label, &mut v, least..=100.0, usual * 100.0, "%") {
+                    *value = v / 100.0;
+                }
+            }
+            if s != *before {
+                self.change(Command::SetSkin { id: l.id, skin: Some(s) });
+            }
+            let back =
+                Tip(t("إرجاع البشرة", "Put the skin back"), t("يعيد البشرة كما كانت", "Shows the skin as it was"), "");
+            let width = ui.available_width();
+            if button(ui, Some(icons::RESET), back.0, false, width, back).clicked() {
+                self.change(Command::SetSkin { id: l.id, skin: None });
             }
         });
     }
@@ -1212,6 +1287,9 @@ impl App {
     }
 
     fn effects(&mut self, ui: &mut Ui, l: &Layer) {
+        if matches!(l.content, Content::Video { .. } | Content::Image { .. }) {
+            self.skin(ui, l);
+        }
         let mut effects = l.effects.clone();
         let mut changed = false;
         if effects.is_empty() {

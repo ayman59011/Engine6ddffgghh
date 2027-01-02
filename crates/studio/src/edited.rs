@@ -1,8 +1,9 @@
 //! New versions of a clip's file, kept in the `edited` folder beside the project.
 use std::path::{Path, PathBuf};
-use studio_core::{Command, Content, Cutout, Layer, Project};
+use studio_core::{Command, Content, Cutout, Layer, Project, Skin};
+use studio_render::cutout::{self, Find};
 use studio_render::remove::{self, Mark};
-use studio_render::{cutout, enlarge, media, steady};
+use studio_render::{enlarge, media, steady};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -10,6 +11,8 @@ pub enum Kind {
     Steady(u32),
     /// Where its people are, to take out what is behind them, or to blur it this much.
     People(f32),
+    /// Where its skin is, to retouch it.
+    Skin,
     /// Without the thing that is marked as it is at this second of the project.
     Without(Mark, f32),
     /// Larger and clearer.
@@ -49,12 +52,11 @@ pub fn span(l: &Layer, length: f32) -> (f32, f32) {
     (a.min(b), a.max(b))
 }
 
-/// Whether a layer plays a part of its video that its cut-out does not have.
-/// The video is `length` seconds long.
-pub fn cut_short(l: &Layer, length: f32) -> bool {
-    let (Some(c), Content::Video { .. }) = (&l.cutout, &l.content) else { return false };
+/// Whether a layer plays a part of its video that its cut-out or skin, which has seconds `from` to `to`,
+/// does not have. The video is `length` seconds long.
+pub fn cut_short(l: &Layer, (from, to): (f32, f32), length: f32) -> bool {
     let (a, b) = span(l, length);
-    a < c.from - 0.1 || b > c.to + 0.1
+    matches!(l.content, Content::Video { .. }) && (a < from - 0.1 || b > to + 0.1)
 }
 
 impl Made {
@@ -69,6 +71,19 @@ impl Made {
         Some(match &self.kind {
             Kind::Steady(_) | Kind::Without(..) => Command::Relink { id: l.id, path, skipped: self.from, larger: 1.0 },
             Kind::Larger(way) => Command::Relink { id: l.id, path, skipped: self.from, larger: way.by as f32 },
+            Kind::Skin => {
+                let before = l.skin.clone();
+                let usual = || Skin {
+                    path: String::new(),
+                    from: 0.0,
+                    to: 0.0,
+                    smooth: Skin::smooth(),
+                    even: Skin::even(),
+                    light: Skin::light(),
+                };
+                let skin = Skin { path, from: self.from, to: self.to, ..before.unwrap_or_else(usual) };
+                Command::SetSkin { id: l.id, skin: Some(skin) }
+            }
             Kind::People(blur) => {
                 let cutout = Cutout {
                     path,
@@ -111,6 +126,7 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
     let (word, kind_of_file) = match &kind {
         Kind::Steady(_) => ("steady", "mp4"),
         Kind::People(_) => ("people", if picture { "png" } else { "mp4" }),
+        Kind::Skin => ("skin", if picture { "png" } else { "mp4" }),
         Kind::Without(..) => ("without", if picture { "png" } else { "mp4" }),
         Kind::Larger(_) => ("larger", if picture { "png" } else { "mp4" }),
     };
@@ -126,8 +142,10 @@ pub fn make(p: &Project, base: &Path, id: u64, kind: Kind, tell: &mut dyn FnMut(
         }
         Kind::Larger(way) if picture => enlarge::picture(&of, *way, &out, tell)?,
         Kind::Larger(way) => enlarge::video(&of, (from, to), *way, &out, tell)?,
-        Kind::People(_) if picture => cutout::picture(&of, &out)?,
-        Kind::People(_) => cutout::video(&of, from, to, &out, tell)?,
+        Kind::People(_) if picture => cutout::picture(&of, Find::People, &out)?,
+        Kind::People(_) => cutout::video(&of, Find::People, (from, to), &out, tell)?,
+        Kind::Skin if picture => cutout::picture(&of, Find::Skin, &out)?,
+        Kind::Skin => cutout::video(&of, Find::Skin, (from, to), &out, tell)?,
     }
     Ok(Made { kind, of, path: out, from, to, length })
 }
@@ -161,7 +179,7 @@ mod tests {
         // The file ends before the clip does.
         let c = cutout(made(8.0, 8.0)).unwrap();
         assert!(c.path.ends_with("a.mp4") && !c.path.starts_with('/'));
-        let layer = Layer { cutout: Some(c), ..layer.clone() };
-        assert!(!cut_short(&layer, 8.0) && cut_short(&layer, 60.0));
+        let whole = (c.from, c.to);
+        assert!(!cut_short(&layer, whole, 8.0) && cut_short(&layer, whole, 60.0));
     }
 }

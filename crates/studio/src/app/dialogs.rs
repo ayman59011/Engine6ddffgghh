@@ -308,15 +308,19 @@ impl App {
             &mut wish.here,
             &[(false, t("صفحة جديدة بمقاسه", "A page of its size")), (true, t("فوق صفحتي", "Over my page"))],
         );
-        if !wish.whole {
-            hint(
-                ui,
-                t(
-                    "تبقى الطبقات بأسمائها وأماكنها وشفافيتها. النصوص تصير صورًا، وقد لا تظهر الظلال وتعديلات الألوان",
-                    "Layers keep their names, places and opacity. Texts become pictures, and shadows and colour changes may be missing",
-                ),
-            );
-        }
+        // Each choice has its words, so that the window stays as it is under the mouse.
+        let about = if wish.whole {
+            t(
+                "كما يظهر في فوتوشوب بكل ظلاله وألوانه، لكن دون طبقات: تحرّكه وتقصّه قطعة واحدة",
+                "As it looks in Photoshop, with all its shadows and colours, but without layers: it moves and is cut as one",
+            )
+        } else {
+            t(
+                "تبقى الطبقات بأسمائها وأماكنها وشفافيتها. النصوص تصير صورًا، وقد لا تظهر الظلال وتعديلات الألوان",
+                "Layers keep their names, places and opacity. Texts become pictures, and shadows and colour changes may be missing",
+            )
+        };
+        hint(ui, about);
         ui.add_space(8.0);
         let free = self.work.is_none();
         let (width, mut go) = (ui.available_width(), false);

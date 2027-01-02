@@ -265,6 +265,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetOutline { id, .. }
         | Command::SetErased { id, .. }
         | Command::SetCutout { id, cutout: Some(_) }
+        | Command::SetSkin { id, skin: Some(_) }
         | Command::SetTransitions { id, .. } => Some(format!("{kind:?}{id}")),
         Command::SetCanvas { .. } | Command::SetCamera { .. } => Some(format!("{kind:?}")),
         Command::RenamePage { id, .. } => Some(format!("{kind:?}{id}")),

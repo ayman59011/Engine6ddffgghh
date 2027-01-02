@@ -239,6 +239,12 @@ pub enum Command {
         id: u64,
         cutout: Option<Cutout>,
     },
+    /// Changes how much the skin is retouched, or puts it back as it was with null.
+    /// The grey file itself is made by the retouch_skin tool.
+    SetSkin {
+        id: u64,
+        skin: Option<Skin>,
+    },
     /// Ties two or more layers together, so that the window selects and moves them as one, or unties them.
     Group {
         ids: Vec<u64>,
@@ -696,7 +702,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                     _ => None,
                 };
                 if file(&c) != file(&l.content) {
-                    l.cutout = None;
+                    (l.cutout, l.skin) = (None, None);
                 }
                 l.content = c;
             }
@@ -975,7 +981,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             sound.content = Content::Audio { path, offset, volume };
             (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
             sound.effects.clear();
-            (sound.cutout, sound.outline, sound.erased) = (None, None, Vec::new());
+            (sound.cutout, sound.skin, sound.outline, sound.erased) = (None, None, None, Vec::new());
             p.layers[i].muted = true;
             // Below everything, as sound rows usually are.
             p.layers.insert(0, sound);
@@ -1013,7 +1019,30 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 // It belongs to the old file.
                 c => *c = None,
             }
+            match &mut l.skin {
+                Some(s) if larger != 1.0 => (s.from, s.to) = (s.from - skipped, s.to - skipped),
+                s => *s = None,
+            }
             add_media(p, path);
+        }
+        Command::SetSkin { id, skin } => {
+            let i = index_of(p, id)?;
+            if let Some(s) = &skin {
+                if !matches!(p.layers[i].content, Content::Video { .. } | Content::Image { .. }) {
+                    return Err("skin is retouched in pictures and videos only".into());
+                }
+                let part = 0.0..=1.0;
+                if s.path.is_empty()
+                    || !part.contains(&s.smooth)
+                    || !part.contains(&s.even)
+                    || !(-1.0..=1.0).contains(&s.light)
+                {
+                    return Err("retouched skin needs its file, smooth and even of 0 to 1 and light of -1 to 1".into());
+                }
+                finite(s.from, "from")?;
+                finite(s.to, "to")?;
+            }
+            p.layers[i].skin = skin;
         }
         Command::SetCutout { id, cutout } => {
             let i = index_of(p, id)?;

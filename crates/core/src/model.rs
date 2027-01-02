@@ -87,6 +87,7 @@ impl Project {
                 all.push(path);
             }
             all.extend(l.cutout.as_mut().map(|c| &mut c.path));
+            all.extend(l.skin.as_mut().map(|s| &mut s.path));
             all.extend(l.effects.iter_mut().filter_map(|e| match e {
                 Effect::Lut { path, .. } => Some(path),
                 _ => None,
@@ -177,6 +178,8 @@ pub struct Layer {
     pub erased: Vec<Wipe>,
     /// Where the people are in a picture or video, to take out what is behind them.
     pub cutout: Option<Cutout>,
+    /// Smoother skin on the faces and bodies in a picture or video.
+    pub skin: Option<Skin>,
     pub transition_in: Option<Transition>,
     pub transition_out: Option<Transition>,
     pub motion: Option<Motion>,
@@ -227,6 +230,7 @@ impl Default for Layer {
             outline: None,
             erased: Vec::new(),
             cutout: None,
+            skin: None,
             transition_in: None,
             transition_out: None,
             motion: None,
@@ -672,6 +676,39 @@ pub struct Cutout {
     /// -1 to 1: cuts closer to the person, or leaves more around.
     #[serde(default)]
     pub edge: f32,
+}
+
+/// Retouched skin in a picture or video, from a grey file that is white where the skin is:
+/// without hair, eyes, lips and clothes. Shapes never change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Skin {
+    pub path: String,
+    /// The seconds of the layer's file that the grey file covers.
+    #[serde(default)]
+    pub from: f32,
+    #[serde(default)]
+    pub to: f32,
+    /// 0 to 1: how much small marks and wrinkles are softened.
+    #[serde(default = "Skin::smooth")]
+    pub smooth: f32,
+    /// 0 to 1: how much red and pale patches come close to the colour around them.
+    #[serde(default = "Skin::even")]
+    pub even: f32,
+    /// -1 to 1: darker or lighter skin light.
+    #[serde(default = "Skin::light")]
+    pub light: f32,
+}
+
+impl Skin {
+    pub fn smooth() -> f32 {
+        0.45
+    }
+    pub fn even() -> f32 {
+        0.3
+    }
+    pub fn light() -> f32 {
+        0.1
+    }
 }
 
 /// What a layer shows. File paths are relative to the project's folder, or absolute.

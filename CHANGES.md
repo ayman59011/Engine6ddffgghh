@@ -10,6 +10,10 @@
 - نطق النص بعشرة أصوات، وكتابة الكلام تلقائيًا على الفيديو
 - رسم المؤثرات والطبقات بكرت الشاشة حين يكون أسرع
 - تنبيه عند صدور نسخة جديدة
+- تجميل البشرة في الصور والفيديو، وتبقى ملامح الوجه كما هي
+- كولاج من 2 إلى 9 صور، ورسوم بيانية وجداول ورموز QR
+- هوية علامتك بنقرة، وقوالبك الخاصة
+- فتح ملفات SVG، وفوتوشوب PSD بطبقاتها
 
 ---
 
@@ -19,3 +23,7 @@
 - Ten voices that read texts aloud, and automatic subtitles
 - Effects and layers drawn by the graphics card where it is faster
 - A notice when there is a new version
+- Skin retouch in pictures and videos, without changing the face
+- Collages of 2 to 9 pictures, charts, tables and QR codes
+- Your brand in one click, and templates of your own
+- SVG files, and Photoshop PSD files with their layers
