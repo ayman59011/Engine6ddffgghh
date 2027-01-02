@@ -42,7 +42,10 @@ struct Scene {
 fn still(p: &Project) -> bool {
     let plain = |t: &Track| t.keys.is_empty();
     let quiet = |l: &Layer| {
-        let media = matches!(l.content, Content::Video { .. } | Content::Audio { .. } | Content::Particles(_));
+        let media = matches!(
+            l.content,
+            Content::Video { .. } | Content::Audio { .. } | Content::Particles(_) | Content::Wave(_)
+        );
         let tracks = [&l.x, &l.y, &l.scale, &l.rotation, &l.opacity, &l.z, &l.tilt_x, &l.tilt_y, &l.along];
         let reveal = l.appears() > 0.0;
         let whole = l.start <= 0.0 && l.end >= p.duration && l.fade_in <= 0.0 && l.fade_out <= 0.0;
@@ -54,6 +57,7 @@ fn still(p: &Project) -> bool {
             && l.transition_out.is_none()
             && l.motion.is_none()
             && l.morphs.is_empty()
+            && l.react.is_none()
             && l.outline.as_ref().is_none_or(|o| o.keys.is_empty())
             && !l.effects.iter().any(|e| matches!(e, Effect::Grain { .. }))
     };

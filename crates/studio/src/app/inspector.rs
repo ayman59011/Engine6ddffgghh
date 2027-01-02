@@ -424,7 +424,7 @@ impl App {
             !sound && q.id != l.id && !p.parents(q).iter().any(|o| o.id == l.id)
         };
         // The uppermost rows first, as on the timeline.
-        let others = p.layers.iter().rev().filter(fits).map(|q| (q.id, q.name.clone()));
+        let others = p.layers.iter().rev().filter(fits).map(|q| (q.id, layer_name(&q.name)));
         let options: Vec<(u64, String)> = [(0, t("بلا", "None").to_string())].into_iter().chain(others).collect();
         section(ui, t("الارتباط بطبقة", "Link to a layer"), l.parent.is_some(), |ui| {
             let about = t(
@@ -612,6 +612,26 @@ impl App {
             Content::Chart(c) => changed |= self.chart(ui, l.id, c),
             Content::Table(c) => changed |= self.table(ui, l.id, c),
             Content::Qr(c) => changed |= self.code(ui, l.id, c),
+            Content::Wave(w) => {
+                let kinds = WaveKind::ALL.map(|k| (k, catalog::wave(k).to_string()));
+                changed |= choose(ui, t("الشكل", "Look"), &mut w.kind, &kinds);
+                changed |= self.which_sound(ui, &mut w.sound);
+                changed |= number(ui, t("العرض", "Width"), &mut w.width, 2.0..=side * 1.5, side * 0.5, "");
+                changed |= number(ui, t("الارتفاع", "Height"), &mut w.height, 2.0..=side * 1.5, side * 0.2, "");
+                changed |= color(ui, t("اللون", "Colour"), &mut w.color);
+                if w.kind != WaveKind::Line {
+                    let mut count = w.count as f32;
+                    if number(ui, t("عدد الأعمدة", "Bars"), &mut count, 4.0..=128.0, 32.0, "") {
+                        w.count = count.round() as u32;
+                        changed = true;
+                    }
+                    let mut smooth = w.smooth * 100.0;
+                    if number(ui, t("النعومة", "Smoothness"), &mut smooth, 0.0..=100.0, 30.0, "%") {
+                        w.smooth = smooth / 100.0;
+                        changed = true;
+                    }
+                }
+            }
             Content::Particles(p) => {
                 let kinds = ParticleKind::ALL.map(|k| (k, catalog::particle(k).to_string()));
                 changed |= choose(ui, t("النوع", "Kind"), &mut p.kind, &kinds);
@@ -651,6 +671,61 @@ impl App {
             self.text_style(ui, l);
             self.text_path(ui, l);
         }
+    }
+
+    /// Chooses the sound that something follows. True if it changed.
+    fn which_sound(&self, ui: &mut Ui, sound: &mut u64) -> bool {
+        let sounds = self.project.layers.iter().filter(|l| l.is_media());
+        let mut all = vec![(0, t("كل ما يُسمع", "All that is heard").to_string())];
+        all.extend(sounds.map(|l| (l.id, layer_name(&l.name))));
+        // One that is gone counts as all.
+        let mut now = if all.iter().any(|a| a.0 == *sound) { *sound } else { 0 };
+        let changed = choose(ui, t("يتبع صوت", "Follows"), &mut now, &all);
+        if changed {
+            *sound = now;
+        }
+        changed
+    }
+
+    /// Movement with the music.
+    fn react(&mut self, ui: &mut Ui, l: &Layer) {
+        section(ui, t("تفاعل مع الصوت", "Move with the sound"), l.react.is_some(), |ui| {
+            let mut on = l.react.is_some();
+            let mut changed = switch(ui, t("يتحرك مع الموسيقى", "Moves with the music"), &mut on);
+            let mut r = l.react.clone().unwrap_or_default();
+            if !self.project.layers.iter().any(Layer::is_media) {
+                hint(ui, t("أضف موسيقى إلى المشروع ليتحرك معها", "Add music to the project for it to move with"));
+            } else if !on {
+                hint(
+                    ui,
+                    t("يكبر أو يضيء أو يدور مع ضربات الموسيقى", "Grows, glows or turns with the beat of the music"),
+                );
+            }
+            if on {
+                changed |= self.which_sound(ui, &mut r.sound);
+                let parts = Part::ALL.map(|p| (p, catalog::part(p).to_string()));
+                changed |= choose(ui, t("يتفاعل مع", "Listens to"), &mut r.part, &parts);
+                let mut percent = |name, value: &mut f32, (from, to, usual): (f32, f32, f32)| {
+                    let mut v = *value * 100.0;
+                    if number(ui, name, &mut v, from..=to, usual, "%") {
+                        *value = v / 100.0;
+                        changed = true;
+                    }
+                };
+                percent(t("يكبر", "Grows"), &mut r.size, (-90.0, 200.0, 25.0));
+                percent(t("يخفت عند الهدوء", "Fades when quiet"), &mut r.opacity, (0.0, 100.0, 0.0));
+                percent(t("يتوهج", "Glows"), &mut r.glow, (0.0, 200.0, 0.0));
+                changed |= number(ui, t("يدور", "Turns"), &mut r.turn, -180.0..=180.0, 0.0, "°");
+                let mut smooth = r.smooth * 100.0;
+                if number(ui, t("النعومة", "Smoothness"), &mut smooth, 0.0..=100.0, 30.0, "%") {
+                    r.smooth = smooth / 100.0;
+                    changed = true;
+                }
+            }
+            if changed {
+                self.change(Command::SetReact { id: l.id, react: on.then_some(r) });
+            }
+        });
     }
 
     /// What a shape turns into, one change at a time: the last one that has begun, or the first.
@@ -1494,6 +1569,7 @@ impl App {
         }
         if l.content == (Content::Control {}) {
             self.link(ui, l);
+            self.react(ui, l);
             self.depth(ui, l);
             self.keyframes(ui, l);
             return;
@@ -1531,6 +1607,7 @@ impl App {
         if video && !marking {
             section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
         }
+        self.react(ui, l);
         self.link(ui, l);
         self.depth(ui, l);
         self.keyframes(ui, l);
@@ -1736,6 +1813,7 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Text { .. } => (icons::TEXT, rgb(158, 104, 38)),
         Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
         Content::Particles(_) => (icons::PARTICLES, rgb(70, 92, 140)),
+        Content::Wave(_) => (icons::AUDIO, rgb(36, 117, 78)),
         Content::Chart(_) => (icons::CHART, rgb(44, 120, 104)),
         Content::Table(_) => (icons::TABLE, rgb(44, 120, 104)),
         Content::Qr(_) => (icons::CODE, rgb(90, 90, 110)),

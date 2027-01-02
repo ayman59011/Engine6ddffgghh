@@ -260,6 +260,10 @@ fn renumber(copy: &mut Page, first: u64) -> u64 {
     for l in &mut copy.layers {
         [&mut l.id, &mut l.track, &mut l.group, &mut l.follows].into_iter().for_each(&mut renew);
         l.parent.iter_mut().for_each(|q| renew(&mut q.layer));
+        l.react.iter_mut().for_each(|r| renew(&mut r.sound));
+        if let Content::Wave(w) = &mut l.content {
+            renew(&mut w.sound);
+        }
     }
     first + 1 + new.len() as u64
 }

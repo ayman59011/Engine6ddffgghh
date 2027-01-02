@@ -403,6 +403,64 @@ pub fn forms() -> Vec<(Form, String)> {
     all
 }
 
+pub fn part(p: Part) -> &'static str {
+    match p {
+        Part::Whole => t("الصوت كله", "All of it"),
+        Part::Bass => t("الطبل والجهير", "Drums and bass"),
+        Part::Treble => t("الأصوات الحادة", "High sounds"),
+    }
+}
+
+pub fn wave(k: WaveKind) -> &'static str {
+    match k {
+        WaveKind::Bars => t("أعمدة", "Bars"),
+        WaveKind::Mirror => t("متناظرة", "Mirrored"),
+        WaveKind::Line => t("خط", "Line"),
+        WaveKind::Circle => t("دائرة", "Circle"),
+    }
+}
+
+/// A picture of a wave as it is in the middle of a song.
+pub fn wave_sample(kind: WaveKind) -> Content {
+    const LOUD: [f32; 12] = [0.55, 0.9, 0.7, 1.0, 0.6, 0.75, 0.45, 0.6, 0.35, 0.5, 0.25, 0.3];
+    let line = |points: Vec<[f32; 2]>, width| Stroke { color: "#8fd3ff".into(), width, points };
+    let bar = |(i, v): (usize, &f32)| {
+        let x = 38.0 + i as f32 * 22.0;
+        match kind {
+            WaveKind::Mirror => line(vec![[x, 130.0 - v * 75.0], [x, 130.0 + v * 75.0]], 12.0),
+            WaveKind::Circle => {
+                let (sin, cos) = (i as f32 * 30f32).to_radians().sin_cos();
+                let at = |r: f32| [160.0 + cos * r, 130.0 + sin * r];
+                line(vec![at(52.0), at(60.0 + v * 42.0)], 13.0)
+            }
+            _ => line(vec![[x, 210.0 - v * 150.0], [x, 210.0]], 12.0),
+        }
+    };
+    let strokes = if kind == WaveKind::Line {
+        let place = |i: i32| {
+            let k = i as f32 / 60.0;
+            [30.0 + k * 260.0, 130.0 - (k * 19.0).sin() * (k * std::f32::consts::PI).sin() * 80.0]
+        };
+        vec![line((0..=60).map(place).collect(), 9.0)]
+    } else {
+        LOUD.iter().enumerate().map(bar).collect()
+    };
+    Content::Drawing { width: 320.0, height: 260.0, strokes }
+}
+
+/// A sound wave of each kind for a canvas whose smaller side is `side`.
+pub fn waves(side: f32, color: &str) -> [Wave; 4] {
+    WaveKind::ALL.map(|kind| {
+        let (width, height) = match kind {
+            WaveKind::Circle => (side * 0.6, side * 0.6),
+            WaveKind::Line => (side * 0.9, side * 0.25),
+            _ => (side * 0.9, side * 0.3),
+        };
+        let count = if kind == WaveKind::Circle { 64 } else { 32 };
+        Wave { kind, width, height, color: color.to_string(), count, ..Wave::default() }
+    })
+}
+
 pub fn blend(b: Blend) -> &'static str {
     match b {
         Blend::Normal => t("عادي", "Normal"),

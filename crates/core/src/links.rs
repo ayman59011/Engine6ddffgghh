@@ -51,8 +51,8 @@ impl Frame {
     }
 
     fn of(l: &Layer, t: f32) -> Frame {
-        let (sin, cos) = (l.rotation.at(t) as f64).to_radians().sin_cos();
-        let (s, up, side) = (l.scale.at(t) as f64, l.tilt_x.at(t), l.tilt_y.at(t));
+        let (sin, cos) = ((l.rotation.at(t) + l.push.turn) as f64).to_radians().sin_cos();
+        let (s, up, side) = ((l.scale.at(t) * l.push.scale) as f64, l.tilt_x.at(t), l.tilt_y.at(t));
         let all = [[s * cos, s * sin, 0.0], [-s * sin, s * cos, 0.0], [0.0, 0.0, s]].map(|v| lean(v, up, side));
         let b = [l.x.at(t), l.y.at(t), l.z.at(t)].map(f64::from);
         Frame { a: [0, 1, 2].map(|r| [0, 1, 2].map(|c| all[c][r])), b }
@@ -143,7 +143,7 @@ impl Project {
         let (mut all, mut l) = (1.0, l);
         for _ in 0..DEEP {
             let Some((_, q)) = self.parent(l).filter(|(link, _)| link.fade) else { break };
-            all *= q.opacity.at(t).clamp(0.0, 1.0);
+            all *= q.opacity.at(t).clamp(0.0, 1.0) * q.push.opacity;
             l = q;
         }
         all

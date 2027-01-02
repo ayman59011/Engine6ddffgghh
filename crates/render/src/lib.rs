@@ -13,6 +13,7 @@ mod fill;
 mod film;
 pub mod fonts;
 pub mod gpu;
+mod heard;
 pub mod layered;
 pub mod lut;
 pub mod media;
@@ -104,6 +105,8 @@ struct Key {
     along: f32,
     /// On its way from one shape to another.
     morph: Option<Between>,
+    /// What a sound wave shows.
+    wave: Vec<f32>,
     gradient: Option<Gradient>,
     /// Picture pixels for each pixel of the layer: less than 1 when a small copy is enough.
     density: f32,
@@ -129,6 +132,7 @@ impl Key {
             && self.text_path == o.text_path
             && self.along == o.along
             && self.morph == o.morph
+            && self.wave == o.wave
             && self.gradient == o.gradient
     }
 }
@@ -150,7 +154,8 @@ fn along(p: &Project, l: &Layer, t: f32) -> Transform {
 
 /// The largest scale that a layer reaches, to choose how finely to read its file.
 fn largest_scale(l: &Layer) -> f32 {
-    l.scale.keys.iter().map(|k| k.v.abs()).fold(l.scale.value.abs(), f32::max)
+    let grows = l.react.as_ref().map_or(1.0, |r| 1.0 + r.size.max(0.0));
+    l.scale.keys.iter().map(|k| k.v.abs()).fold(l.scale.value.abs(), f32::max) * grows
 }
 
 impl Renderer {
@@ -173,6 +178,8 @@ impl Renderer {
     /// The pixels are premultiplied RGBA.
     pub fn frame(&mut self, p: &Project, t: f32, zoom: f32) -> Result<Pixmap, String> {
         let zoom = zoom.clamp(0.05, 4.0);
+        let pushed = heard::pushed(p, &self.base, t);
+        let p = pushed.as_ref().unwrap_or(p);
         let size = |v: u32| ((v as f32 * zoom).round() as u32).max(1);
         let mut canvas = Pixmap::new(size(p.width), size(p.height)).ok_or("canvas is too large")?;
         let [r, g, b, a] = parse_color(&p.background).unwrap_or([0, 0, 0, 255]);
@@ -194,9 +201,10 @@ impl Renderer {
             let exit = style::Motion::of(layer.transition_out, layer.end - t, &mut source, p);
             // Leaving, a slide carries on in the direction it is named after.
             let (dx, dy) = (enter.dx - exit.dx + sway.dx, enter.dy - exit.dy + sway.dy);
-            let scale = layer.scale.at(t) * enter.scale * exit.scale * sway.scale;
+            let here = Pose::of(layer, t);
+            let scale = here.scale * enter.scale * exit.scale * sway.scale;
             let opacity = layer.opacity.at(t).clamp(0.0, 1.0) * layer.fade(t) * enter.opacity * exit.opacity;
-            let opacity = opacity * p.let_through(layer, t);
+            let opacity = opacity * p.let_through(layer, t) * layer.push.opacity;
             if opacity <= 0.0 || scale.abs() < 1e-3 {
                 continue;
             }
@@ -228,8 +236,8 @@ impl Renderer {
                     x: layer.x.at(t) + dx,
                     y: layer.y.at(t) + dy,
                     scale,
-                    rotation: layer.rotation.at(t) + sway.turn + enter.turn - exit.turn,
-                    ..Pose::of(layer, t)
+                    rotation: here.rotation + sway.turn + enter.turn - exit.turn,
+                    ..here
                 };
                 if let Some(plane) = Plane::new(p, layer, &pose, t) {
                     all.extend(Place::of(&source, plane, density, zoom).map(|place| (source, paint, place)));
@@ -239,7 +247,7 @@ impl Renderer {
             let side = |flip: bool| if flip { -scale } else { scale } / density;
             let transform = Transform::from_translate(-(source.width() as f32) / 2.0, -(source.height() as f32) / 2.0)
                 .post_scale(side(layer.flip_x), side(layer.flip_y))
-                .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
+                .post_rotate(here.rotation + sway.turn + enter.turn - exit.turn)
                 .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
                 .post_concat(along(p, layer, t))
                 .post_scale(zoom, zoom);
@@ -312,12 +320,16 @@ impl Renderer {
             text_path: layer.text_path.clone(),
             along: if layer.text_path.is_some() { layer.along.at(t) } else { 0.0 },
             morph: layer.between(t),
+            wave: if let Content::Wave(w) = &layer.content { heard::shown(p, &self.base, w, t) } else { Vec::new() },
             gradient: layer.gradient.clone(),
             density: 1.0,
             frame: 0,
             shown: usize::MAX,
             modified: None,
         };
+        if layer.push.glow > 0.0 {
+            key.effects.push(Effect::Glow { radius: 30.0, amount: layer.push.glow });
+        }
         let moving = layer.effects.iter().any(|e| matches!(e, Effect::Grain { .. }));
         let seed = (t * p.fps as f32).round() as u64;
         if moving {
@@ -428,7 +440,7 @@ impl Renderer {
                 luts.push(self.lut(path)?);
             }
         }
-        picture = effects::apply(picture, &layer.effects, &luts, key.density, seed);
+        picture = effects::apply(picture, &key.effects, &luts, key.density, seed);
         picture = style::decorate(picture, &layer.style.scaled(key.density));
         let picture = Rc::new(picture);
         let density = key.density;
@@ -508,6 +520,13 @@ impl Renderer {
             Content::Chart(c) => figures::chart(&mut self.text, c, key.shown as f32 / 10_000.0),
             Content::Table(c) => figures::table(&mut self.text, c, key.shown as f32 / 10_000.0),
             Content::Qr(c) => figures::qr(c),
+            Content::Wave(w) => {
+                let mut pix = heard::draw(w, &key.wave);
+                if let (Some(pix), Some(g)) = (&mut pix, &layer.gradient) {
+                    style::gradient(pix, g);
+                }
+                pix
+            }
             Content::Control {} => Pixmap::new(CONTROL, CONTROL),
             Content::Particles(p) => particles::draw(p, key.frame as f32 / fps.max(1) as f32, key.density),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path), key.density)?),

@@ -215,6 +215,8 @@ pub fn layer_name(name: &str) -> String {
         "Chart" => "رسم بياني",
         "Table" => "جدول",
         "Code" => "رمز",
+        "Wave" => "موجة صوت",
+        "Control" => "تحكم",
         "Image" => "صورة",
         "Video" => "فيديو",
         "Audio" => "صوت",

@@ -259,6 +259,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetGradient { id, .. }
         | Command::SetTextPath { id, path: Some(_) }
         | Command::SetMorphs { id, .. }
+        | Command::SetReact { id, react: Some(_) }
         | Command::SetMotion { id, .. }
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }

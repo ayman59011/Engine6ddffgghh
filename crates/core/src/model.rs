@@ -175,6 +175,11 @@ pub struct Layer {
     pub text_style: TextStyle,
     /// A line that the text runs along instead of a straight one.
     pub text_path: Option<TextPath>,
+    /// Moves with the sound of the project.
+    pub react: Option<crate::React>,
+    /// What the sound does to it at the moment that is drawn. Never saved.
+    #[serde(skip)]
+    pub push: crate::Push,
     /// What the shape turns into and when, in order of time. Only for a rect, ellipse or shape.
     pub morphs: Vec<crate::Morph>,
     /// How far the text has moved along that line, 1 for its whole length.
@@ -237,6 +242,8 @@ impl Default for Layer {
             text_style: TextStyle::default(),
             text_path: None,
             along: Track::fixed(0.0),
+            react: None,
+            push: crate::Push::default(),
             morphs: Vec::new(),
             gradient: None,
             mask: None,
@@ -828,6 +835,8 @@ pub enum Content {
     Table(Table),
     /// A code to be read with a phone's camera.
     Qr(Qr),
+    /// Sound as bars, a line or a circle that move with it.
+    Wave(crate::Wave),
     /// Draws nothing. Other layers go along with it as their parent.
     Control {},
     Image {

@@ -5,15 +5,15 @@ use rayon::prelude::*;
 use std::f32::consts::PI;
 use std::path::Path;
 
-const RATE: usize = 22050;
+pub(crate) const RATE: usize = 22050;
 const WINDOW: usize = 1024;
 const HOP: usize = 256;
 /// Measurements a second.
 const PACE: f32 = RATE as f32 / HOP as f32;
 const BANDS: usize = 24;
 
-/// Seconds into the file of each beat. Fails when the sound has no clear beat.
-pub fn find(path: &Path) -> Result<Vec<f32>, String> {
+/// The sound of a file as one channel, `RATE` numbers a second, for the first 40 minutes.
+pub(crate) fn pcm(path: &Path) -> Result<Vec<i16>, String> {
     if !path.is_file() {
         return Err("file not found".into());
     }
@@ -23,8 +23,12 @@ pub fn find(path: &Path) -> Result<Vec<f32>, String> {
         .args(["-vn", "-t", "2400", "-ac", "1", "-ar", &RATE.to_string(), "-f", "s16le", "pipe:1"])
         .output()
         .map_err(|e| format!("sound needs ffmpeg installed ({e})"))?;
-    let samples: Vec<f32> =
-        out.stdout.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0).collect();
+    Ok(out.stdout.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect())
+}
+
+/// Seconds into the file of each beat. Fails when the sound has no clear beat.
+pub fn find(path: &Path) -> Result<Vec<f32>, String> {
+    let samples: Vec<f32> = pcm(path)?.into_iter().map(|v| v as f32 / 32768.0).collect();
     // Quiet recordings count like loud ones.
     let loudest = samples.iter().fold(0.0f32, |a, b| a.max(b.abs()));
     if loudest < 0.005 {
@@ -156,7 +160,7 @@ fn line(onsets: &[f32], period: f32) -> Vec<usize> {
 }
 
 /// The Fourier transform in place. The length is a power of two.
-fn fourier(re: &mut [f32], im: &mut [f32]) {
+pub(crate) fn fourier(re: &mut [f32], im: &mut [f32]) {
     let n = re.len();
     let mut j = 0;
     for i in 1..n {

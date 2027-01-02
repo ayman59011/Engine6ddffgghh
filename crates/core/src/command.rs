@@ -209,6 +209,11 @@ pub enum Command {
         id: u64,
         path: Option<TextPath>,
     },
+    /// Makes a layer grow, fade, glow or turn with the music. Null stops it. A `wave` layer draws the sound itself.
+    SetReact {
+        id: u64,
+        react: Option<React>,
+    },
     /// Turns a rect, ellipse or shape into other shapes, each with its time, size and colour. Replaces all its
     /// earlier changes of shape; an empty list keeps it as it is.
     SetMorphs {
@@ -451,6 +456,12 @@ fn check_content(c: &Content) -> Result<(), String> {
             }
             c.check()
         }
+        Content::Wave(w) => {
+            if !side(w.width) || !side(w.height) {
+                return Err("shape size is out of range".into());
+            }
+            w.check()
+        }
         Content::Drawing { width, height, strokes } => {
             if !side(*width) || !side(*height) || strokes.iter().map(|s| s.points.len()).sum::<usize>() > 200_000 {
                 return Err("the drawing is too large".into());
@@ -521,6 +532,7 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         Content::Drawing { .. } => "Drawing",
         Content::Text { .. } => "Text",
         Content::Particles(_) => "Particles",
+        Content::Wave(_) => "Wave",
         Content::Chart(_) => "Chart",
         Content::Table(_) => "Table",
         Content::Qr(_) => "Code",
@@ -968,6 +980,14 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             path.as_ref().map_or(Ok(()), TextPath::check)?;
             p.layers[i].text_path = path;
         }
+        Command::SetReact { id, react } => {
+            let i = index_of(p, id)?;
+            if matches!(p.layers[i].content, Content::Audio { .. }) {
+                return Err("a sound cannot be seen".into());
+            }
+            react.as_ref().map_or(Ok(()), React::check)?;
+            p.layers[i].react = react;
+        }
         Command::SetMorphs { id, mut morphs } => {
             let i = index_of(p, id)?;
             if p.layers[i].content.figure().is_none() {
@@ -1030,6 +1050,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             sound.content = Content::Audio { path, offset, volume };
             (sound.transition_in, sound.transition_out, sound.motion) = (None, None, None);
             sound.effects.clear();
+            (sound.react, sound.parent) = (None, None);
             (sound.cutout, sound.skin, sound.outline, sound.erased) = (None, None, None, Vec::new());
             p.layers[i].muted = true;
             // Below everything, as sound rows usually are.

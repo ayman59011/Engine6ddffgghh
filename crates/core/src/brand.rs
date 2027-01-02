@@ -62,6 +62,7 @@ fn colors_of(l: &mut Layer) -> Vec<(&mut String, f32)> {
         }
         Content::Drawing { strokes, .. } => all.extend(strokes.iter_mut().map(|s| (&mut s.color, 1.0))),
         Content::Particles(p) => all.push((&mut p.color, 1.0)),
+        Content::Wave(w) => all.push((&mut w.color, 1.0)),
         Content::Chart(c) => {
             area = c.width * c.height * scale * scale;
             all.extend([(&mut c.board, area), (&mut c.ink, 1.0)]);

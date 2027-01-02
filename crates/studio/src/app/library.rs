@@ -481,6 +481,43 @@ impl App {
         });
     }
 
+    /// The music as a picture that moves with it.
+    fn waves(&mut self, ui: &mut Ui) {
+        let (w, h) = (self.project.width as f32, self.project.height as f32);
+        let all = catalog::waves(w.min(h), "#ffffff");
+        let mut add = None;
+        section(ui, t("موجة الصوت", "Sound wave"), true, |ui| {
+            hint(ui, t("رسم يتحرك مع الموسيقى فوق الفيديو", "A drawing that moves with the music over the video"));
+            grid(ui, all.len(), 78.0, 86.0, |ui, i, rect, response| {
+                let kind = all[i].kind;
+                let picture = self.thumbs.design(ui.ctx(), &format!("wave:{kind:?}"), 1.0, false, || {
+                    let mut p = Project { width: 320, height: 260, background: "#1a2436".into(), ..Project::default() };
+                    let content = catalog::wave_sample(kind);
+                    let _ = apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } });
+                    p
+                });
+                card(ui, rect, &response, picture, catalog::wave(kind), false);
+                if response.clicked() {
+                    add = Some(i);
+                }
+            });
+        });
+        if let Some(i) = add {
+            let (start, end) = self.slot();
+            // As long as the music there.
+            let music = self.project.layers.iter().filter(|l| matches!(l.content, Content::Audio { .. }));
+            let end = music.filter(|l| l.active(start)).map(|l| l.end).fold(end, f32::max);
+            // A circle in the middle, the others in the lower part.
+            let y = if all[i].kind == WaveKind::Circle { h / 2.0 } else { h * 0.78 };
+            let content = Content::Wave(all[i].clone());
+            let layer = LayerSpec { content, start: Some(start), end: Some(end), y: Some(y), ..LayerSpec::default() };
+            self.change(Command::AddLayer { layer });
+            if !self.project.layers.iter().any(Layer::is_media) {
+                self.note(t("أضف موسيقى لتتحرك الموجة معها", "Add music for the wave to move with"));
+            }
+        }
+    }
+
     fn audio_section(&mut self, ui: &mut Ui) {
         title(ui, t("الصوت", "Audio"));
         self.tools_notice(ui);
@@ -546,6 +583,7 @@ impl App {
         self.files(ui, &files);
         self.ready_sounds(ui);
         section(ui, t("القص على الإيقاع", "Cut to the beat"), true, |ui| self.beat_tools(ui, width));
+        self.waves(ui);
         section(ui, t("أدوات المقطع المحدد", "Tools for the selected clip"), true, |ui| {
             let layer = self.current().cloned();
             let video = layer.as_ref().is_some_and(|l| matches!(l.content, Content::Video { .. }) && !l.muted);
