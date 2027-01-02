@@ -392,6 +392,17 @@ pub fn path(s: PathShape) -> &'static str {
     }
 }
 
+/// What a shape can turn into. The last one is drawn by hand.
+pub fn forms() -> Vec<(Form, String)> {
+    let mut all = vec![
+        (Form::Rect { radius: 0.0 }, t("مستطيل", "Rectangle").to_string()),
+        (Form::Ellipse, t("دائرة", "Circle").to_string()),
+    ];
+    all.extend(ShapeKind::ALL.map(|kind| (Form::Shape { kind }, shape(kind).to_string())));
+    all.push((Form::Drawn { points: Vec::new() }, t("أرسمه بيدي", "Drawn by hand").to_string()));
+    all
+}
+
 pub fn blend(b: Blend) -> &'static str {
     match b {
         Blend::Normal => t("عادي", "Normal"),

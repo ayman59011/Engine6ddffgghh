@@ -175,6 +175,8 @@ pub struct Layer {
     pub text_style: TextStyle,
     /// A line that the text runs along instead of a straight one.
     pub text_path: Option<TextPath>,
+    /// What the shape turns into and when, in order of time. Only for a rect, ellipse or shape.
+    pub morphs: Vec<crate::Morph>,
     /// How far the text has moved along that line, 1 for its whole length.
     pub along: Track,
     pub gradient: Option<Gradient>,
@@ -235,6 +237,7 @@ impl Default for Layer {
             text_style: TextStyle::default(),
             text_path: None,
             along: Track::fixed(0.0),
+            morphs: Vec::new(),
             gradient: None,
             mask: None,
             outline: None,

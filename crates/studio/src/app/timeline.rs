@@ -597,6 +597,8 @@ impl App {
         // The free mask moves with keyframes of its own.
         let shapes = l.outline.iter().flat_map(|o| &o.keys);
         times.extend(shapes.map(|k| k.t));
+        // So do the changes of its shape.
+        times.extend(l.morphs.iter().map(|m| m.t));
         times.sort_by(f32::total_cmp);
         times.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
         for time in times {
@@ -621,12 +623,14 @@ impl App {
                 let has = |p: &&Prop| l.track(**p).keys.iter().any(|k| (k.t - from).abs() <= 1e-3);
                 let commands = Prop::ALL.iter().filter(has);
                 let commands = commands.map(|p| Command::MoveKeyframe { id: l.id, prop: *p, from, to });
-                self.change_all(commands.chain(shape_key(l, from, Some(to))).collect());
+                self.change_all(
+                    commands.chain(shape_key(l, from, Some(to))).chain(morph_key(l, from, Some(to))).collect(),
+                );
             }
             response.context_menu(|ui| {
                 if menu_item(ui, icons::DELETE, t("احذف هذا المفتاح", "Remove this keyframe"), "", true) {
                     let commands = Prop::ALL.iter().map(|p| Command::RemoveKeyframe { id: l.id, prop: *p, t: time });
-                    self.change_all(commands.chain(shape_key(l, time, None)).collect());
+                    self.change_all(commands.chain(shape_key(l, time, None)).chain(morph_key(l, time, None)).collect());
                 }
             });
             let about = Tip(
@@ -871,6 +875,18 @@ impl App {
 }
 
 /// Moves the free mask's keyframe at `from`, or removes it.
+fn morph_key(l: &Layer, from: f32, to: Option<f32>) -> Option<Command> {
+    let here = |m: &Morph| (m.t - from).abs() <= 1e-3;
+    l.morphs.iter().any(here).then(|| {
+        let mut morphs = l.morphs.clone();
+        match to {
+            Some(to) => morphs.iter_mut().filter(|m| here(m)).for_each(|m| m.t = to),
+            None => morphs.retain(|m| !here(m)),
+        }
+        Command::SetMorphs { id: l.id, morphs }
+    })
+}
+
 fn shape_key(l: &Layer, from: f32, to: Option<f32>) -> Option<Command> {
     let mut outline = l.outline.clone()?;
     let i = outline.keys.iter().position(|k| (k.t - from).abs() <= 1e-3)?;

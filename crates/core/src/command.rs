@@ -209,6 +209,12 @@ pub enum Command {
         id: u64,
         path: Option<TextPath>,
     },
+    /// Turns a rect, ellipse or shape into other shapes, each with its time, size and colour. Replaces all its
+    /// earlier changes of shape; an empty list keeps it as it is.
+    SetMorphs {
+        id: u64,
+        morphs: Vec<Morph>,
+    },
     /// Leave `gradient` out to remove it.
     SetGradient {
         id: u64,
@@ -601,6 +607,7 @@ fn shift(l: &mut Layer, by: f32) {
     for prop in Prop::ALL {
         l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += by);
     }
+    l.morphs.iter_mut().for_each(|m| m.t += by);
     if let Some(o) = &mut l.outline {
         o.keys.iter_mut().for_each(|k| k.t += by);
     }
@@ -960,6 +967,18 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             }
             path.as_ref().map_or(Ok(()), TextPath::check)?;
             p.layers[i].text_path = path;
+        }
+        Command::SetMorphs { id, mut morphs } => {
+            let i = index_of(p, id)?;
+            if p.layers[i].content.figure().is_none() {
+                return Err("only a rect, ellipse or shape can turn into another shape".into());
+            }
+            if morphs.len() > morph::MOST {
+                return Err(format!("a shape changes at most {} times", morph::MOST));
+            }
+            morphs.iter().try_for_each(Morph::check)?;
+            morphs.sort_by(|a, b| a.t.total_cmp(&b.t));
+            p.layers[i].morphs = morphs;
         }
         Command::SetGradient { id, gradient } => {
             let i = index_of(p, id)?;

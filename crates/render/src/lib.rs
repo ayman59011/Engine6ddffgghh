@@ -16,6 +16,7 @@ pub mod gpu;
 pub mod layered;
 pub mod lut;
 pub mod media;
+mod morph;
 mod numbers;
 mod particles;
 mod pdf;
@@ -47,6 +48,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
+use studio_core::morph::Between;
 use studio_core::*;
 use tiny_skia::{
     BlendMode, Color, FilterQuality, IntRect, Path as Path_, Pixmap, PixmapMut, PixmapPaint, PixmapRef, Transform,
@@ -100,6 +102,8 @@ struct Key {
     text_path: Option<TextPath>,
     /// How far the text has moved along its line.
     along: f32,
+    /// On its way from one shape to another.
+    morph: Option<Between>,
     gradient: Option<Gradient>,
     /// Picture pixels for each pixel of the layer: less than 1 when a small copy is enough.
     density: f32,
@@ -124,6 +128,7 @@ impl Key {
             && self.text_style == o.text_style
             && self.text_path == o.text_path
             && self.along == o.along
+            && self.morph == o.morph
             && self.gradient == o.gradient
     }
 }
@@ -306,6 +311,7 @@ impl Renderer {
             text_style: layer.text_style.clone(),
             text_path: layer.text_path.clone(),
             along: if layer.text_path.is_some() { layer.along.at(t) } else { 0.0 },
+            morph: layer.between(t),
             gradient: layer.gradient.clone(),
             density: 1.0,
             frame: 0,
@@ -449,6 +455,13 @@ impl Renderer {
             }
             Some(pix)
         };
+        if let Some(m) = &key.morph {
+            let mut pix = morph::between(m);
+            if let (Some(pix), Some(g)) = (&mut pix, &layer.gradient) {
+                style::gradient(pix, g);
+            }
+            return Ok(pix);
+        }
         Ok(match &layer.content {
             Content::Rect { width, height, color, radius } => {
                 shape(*width, *height, color, shapes::rounded(*width, *height, *radius))

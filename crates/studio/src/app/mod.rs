@@ -258,6 +258,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetTextStyle { id, .. }
         | Command::SetGradient { id, .. }
         | Command::SetTextPath { id, path: Some(_) }
+        | Command::SetMorphs { id, .. }
         | Command::SetMotion { id, .. }
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }

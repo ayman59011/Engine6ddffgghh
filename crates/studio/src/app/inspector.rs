@@ -653,6 +653,152 @@ impl App {
         }
     }
 
+    /// What a shape turns into, one change at a time: the last one that has begun, or the first.
+    fn morphs(&mut self, ui: &mut Ui, l: &Layer) {
+        use super::hand::Tool;
+        section(ui, t("تحوّل الشكل", "Change of shape"), !l.morphs.is_empty(), |ui| {
+            let Some(first) = l.content.figure() else { return };
+            let width = ui.available_width();
+            let side = self.project.width.max(self.project.height) as f32;
+            // Where the whole new shape is seen.
+            let last = l.end - 1.0 / self.project.fps as f32;
+            let after = |m: &Morph| (m.t + m.seconds).min(last).max(m.t);
+            let begun = l.morphs.iter().rposition(|m| m.t <= self.time + 1e-3);
+            let shown = begun.unwrap_or(0);
+            if l.morphs.len() > 1 {
+                let steps: Vec<(usize, String)> = (0..l.morphs.len()).map(|i| (i, (i + 1).to_string())).collect();
+                let mut step = shown;
+                if choose(ui, t("التحوّل", "Change"), &mut step, &steps) {
+                    self.take(Tool::None);
+                    self.seek(after(&l.morphs[step]));
+                    return;
+                }
+            }
+            let mut add = l.morphs.is_empty();
+            if let Some(old) = l.morphs.get(shown) {
+                let mut m = old.clone();
+                let drawing = self.hand.tool == Tool::Form(shown);
+                let mut forms = catalog::forms();
+                // Its own corners or points do not make it another shape in the list.
+                let kind = std::mem::discriminant::<Form>;
+                let own = forms.iter().position(|f| match (&f.0, &m.into) {
+                    (Form::Shape { kind: a }, Form::Shape { kind: b }) => a == b,
+                    (a, b) => kind(a) == kind(b),
+                });
+                if let Some(i) = own {
+                    forms[i].0 = m.into.clone();
+                }
+                let before = m.into.clone();
+                let mut changed = choose(ui, t("يصير", "Turns into"), &mut m.into, &forms);
+                if changed && matches!(&m.into, Form::Drawn { points } if points.is_empty()) {
+                    m.into = before;
+                    changed = false;
+                    self.take(Tool::Form(shown));
+                }
+                if let Form::Drawn { .. } = m.into {
+                    let about = Tip(
+                        t("أعد الرسم", "Draw again"),
+                        t("ارسم على الصورة شكلًا آخر يتحول إليه", "Draw another shape on the picture"),
+                        "",
+                    );
+                    if button(ui, Some(icons::LASSO), about.0, drawing, width, about).clicked() {
+                        self.take(if drawing { Tool::None } else { Tool::Form(shown) });
+                    }
+                }
+                changed |= number(ui, t("العرض", "Width"), &mut m.width, 2.0..=side * 1.5, side * 0.2, "");
+                changed |= number(ui, t("الارتفاع", "Height"), &mut m.height, 2.0..=side * 1.5, side * 0.2, "");
+                if let Form::Rect { radius } = &mut m.into {
+                    changed |= number(ui, t("استدارة الزوايا", "Corners"), radius, 0.0..=side * 0.3, 0.0, "");
+                }
+                let kept = l.morphs[..=shown].iter().rev().map(|m| &m.color).find(|c| !c.is_empty());
+                let mut shade = kept.unwrap_or(&first.color).clone();
+                if color(ui, t("اللون", "Colour"), &mut shade) {
+                    m.color = shade;
+                    changed = true;
+                }
+                changed |= number(ui, t("المدة", "Takes"), &mut m.seconds, 0.0..=10.0, 1.0, "s");
+                let mut eases: Vec<_> = catalog::EASES.iter().map(|e| (*e, catalog::ease(*e).to_string())).collect();
+                if matches!(m.ease, Ease::Curve(_)) {
+                    eases.push((m.ease, catalog::ease(m.ease).to_string()));
+                }
+                changed |= choose(ui, t("السرعة", "Speed"), &mut m.ease, &eases);
+                let mut morphs = l.morphs.clone();
+                morphs[shown] = m;
+                let gone = Tip(
+                    t("احذف التحوّل", "Remove this change"),
+                    t("يبقى الشكل كما كان قبله", "The shape stays as it was before it"),
+                    "",
+                );
+                if button(ui, Some(icons::DELETE), gone.0, false, width, gone).clicked() {
+                    self.take(Tool::None);
+                    morphs.remove(shown);
+                    changed = true;
+                }
+                if changed {
+                    self.change(Command::SetMorphs { id: l.id, morphs });
+                    return;
+                }
+                // Another one from here on, once this one has ended.
+                add = begun.is_some() && self.time >= old.t + old.seconds;
+                if !add {
+                    hint(
+                        ui,
+                        t(
+                            "لتحوّل آخر: انتقل إلى ما بعد نهاية هذا التحوّل",
+                            "For another change, move the playhead past the end of this one",
+                        ),
+                    );
+                }
+            } else {
+                let about = t(
+                    "يتحول الشكل تدريجيًا إلى شكل آخر من لحظة خط الوقت",
+                    "The shape gradually turns into another, from the playhead on",
+                );
+                hint(ui, about);
+            }
+            let about = Tip(
+                t("حوّله من هنا", "Change it from here"),
+                t(
+                    "يبدأ التحوّل عند خط الوقت، ثم تختار شكله وحجمه ولونه",
+                    "Begins at the playhead. Then choose what it becomes",
+                ),
+                "",
+            );
+            let fits = l.active(self.time) && l.morphs.len() < studio_core::morph::MOST;
+            let name = if l.morphs.is_empty() {
+                about.0
+            } else {
+                t("تحوّل آخر من هنا", "Another change from here")
+            };
+            if add
+                && ui
+                    .add_enabled_ui(fits, |ui| button(ui, Some(icons::PLUS), name, false, width, about))
+                    .inner
+                    .clicked()
+            {
+                let now = l.between(self.time).map_or(first, |b| b.to);
+                // Something that it is not yet.
+                let star = Form::Shape { kind: ShapeKind::Star };
+                let into = if now.form == star { Form::Ellipse } else { star };
+                let [width, height] = now.size;
+                let seconds = 1.0f32.min((l.end - self.time).max(0.1));
+                let mut morphs = l.morphs.clone();
+                morphs.push(Morph {
+                    t: self.time,
+                    seconds,
+                    into,
+                    width,
+                    height,
+                    color: String::new(),
+                    ease: Ease::default(),
+                });
+                let seen = morphs.last().map(after);
+                self.change(Command::SetMorphs { id: l.id, morphs });
+                seen.into_iter().for_each(|t| self.seek(t));
+            }
+        });
+    }
+
     /// A line for the text to run along.
     fn text_path(&mut self, ui: &mut Ui, l: &Layer) {
         use super::hand::Tool;
@@ -1351,6 +1497,9 @@ impl App {
             self.depth(ui, l);
             self.keyframes(ui, l);
             return;
+        }
+        if l.content.figure().is_some() {
+            self.morphs(ui, l);
         }
         section(ui, t("الانتقالات", "Transitions"), true, |ui| {
             let (mut a, mut b) = (l.transition_in, l.transition_out);

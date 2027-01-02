@@ -28,6 +28,8 @@ pub enum Tool {
     Around,
     /// A line for a text to run along, and then its points.
     Route,
+    /// A shape for the layer to turn into, by its place among its changes.
+    Form(usize),
 }
 
 pub struct State {
@@ -239,6 +241,7 @@ impl App {
             Tool::Sweep | Tool::Around => self.mark_gone(ui, painter, r, &l, lay, at.1),
             Tool::Edit => return self.move_points(ui, painter, r, &l, lay),
             Tool::Route => return self.route(ui, painter, r, &l, lay),
+            Tool::Form(i) => self.form(ui, painter, r, &l, lay, i),
         }
         true
     }
@@ -749,6 +752,43 @@ impl App {
             ),
         );
         true
+    }
+
+    /// Draws the shape that a layer turns into, in the place where it will be.
+    fn form(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay, i: usize) {
+        if let Some(line) = self.trace(ui, r, lay) {
+            let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
+            let few = [3.0, 5.0, 8.0, 12.0].map(|far| outline::simplify(&screen, far));
+            let mut few = few.iter().find(|f| f.len() <= 40).unwrap_or(&few[3]).clone();
+            few.truncate(outline::MOST);
+            if few.len() > 3 && Pos2::from(few[0]).distance(few[few.len() - 1].into()) < 12.0 {
+                few.pop();
+            }
+            let points: Vec<[f32; 2]> = few.into_iter().map(|p| lay.to_middle(p.into())).collect();
+            let reach = |c: usize| points.iter().map(|p| p[c].abs() * 2.0).fold(0.0, f32::max);
+            let (width, height) = (reach(0).ceil(), reach(1).ceil());
+            if points.len() < 3 || width < 8.0 || height < 8.0 {
+                return self.note(t("ارسم شكلًا مغلقًا أكبر", "Draw a larger closed shape"));
+            }
+            let mut morphs = l.morphs.clone();
+            if let Some(m) = morphs.get_mut(i) {
+                let points = points.iter().map(|p| [p[0] / width + 0.5, p[1] / height + 0.5]).collect();
+                m.into = Form::Drawn { points };
+                (m.width, m.height) = (width.min(8192.0), height.min(8192.0));
+                let after = m.t + m.seconds;
+                self.change(Command::SetMorphs { id: l.id, morphs });
+                self.seek(after.min(l.end - 1.0 / self.project.fps as f32));
+            }
+            return self.take(Tool::None);
+        }
+        let line: Vec<Pos2> = self.hand.points.iter().map(|p| lay.to_screen(*p)).collect();
+        if let (Some(a), Some(b)) = (line.first(), line.last()) {
+            painter.extend(Shape::dashed_line(&[*a, *b], Stroke::new(1.5, KEY), 5.0, 5.0));
+        }
+        painter.add(Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(120))));
+        painter.add(Shape::line(line, Stroke::new(2.0, KEY)));
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        advice(painter, t("اضغط واسحب لترسم الشكل الذي يتحول إليه", "Press and drag to draw what it turns into"));
     }
 
     /// Draws the line that a text runs along, then changes its points. False when the pointer is used for

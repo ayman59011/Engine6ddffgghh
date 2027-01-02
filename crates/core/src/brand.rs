@@ -78,6 +78,7 @@ fn colors_of(l: &mut Layer) -> Vec<(&mut String, f32)> {
         | Content::Video { .. }
         | Content::Audio { .. } => {}
     }
+    all.extend(l.morphs.iter_mut().map(|m| (&mut m.color, m.width * m.height * scale * scale * hidden * 0.5)));
     if let Some(g) = &mut l.gradient {
         all.push((&mut g.from, area / 2.0));
         all.push((&mut g.to, area / 2.0));

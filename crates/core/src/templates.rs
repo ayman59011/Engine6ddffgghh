@@ -147,6 +147,7 @@ pub(crate) fn build(p: &mut Project, name: &str, title: &str, at: Option<f32>, m
             for prop in Prop::ALL {
                 l.track_mut(prop).keys.iter_mut().for_each(|k| k.t += at);
             }
+            l.morphs.iter_mut().for_each(|m| m.t += at);
             whole.layers.push(l);
         }
         whole.duration = whole.duration.max(at + d).min(MAX_SECONDS);
