@@ -344,10 +344,26 @@ pub fn color(ui: &mut Ui, name: &str, value: &mut String) -> bool {
     })
 }
 
+/// Where the colours of the brand are kept for every swatch.
+pub fn brand_colors() -> Id {
+    Id::unique("brand colours")
+}
+
 pub fn swatch(ui: &mut Ui, value: &mut String) -> bool {
     let [r, g, b, a] = studio_core::parse_color(value).unwrap_or([255; 4]);
     let mut c = Color32::from_rgba_unmultiplied(r, g, b, a);
-    let changed = ui.color_edit_button_srgba(&mut c).changed();
+    let mut changed = ui.color_edit_button_srgba(&mut c).changed();
+    // The brand's own are one click away.
+    let own: Vec<Color32> = ui.data(|d| d.get_temp(brand_colors())).unwrap_or_default();
+    for shade in own {
+        let (rect, response) = ui.allocate_exact_size(vec2(15.0, 22.0), Sense::click());
+        ui.painter().circle(rect.center(), if response.hovered() { 7.5 } else { 6.5 }, shade, Stroke::new(1.0, LINE));
+        let about = Tip(t("لون من هويتك", "A colour of your brand"), "", "");
+        if tip(response, about).clicked() {
+            c = Color32::from_rgba_unmultiplied(shade.r(), shade.g(), shade.b(), a);
+            changed = true;
+        }
+    }
     if changed {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         *value = if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") };

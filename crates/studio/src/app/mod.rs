@@ -1,5 +1,6 @@
 //! The window. It changes the project only through commands, like the MCP server does.
 mod assistant;
+mod brand;
 mod canvas;
 mod catalog;
 mod dialogs;
@@ -1168,6 +1169,7 @@ impl eframe::App for App {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(300));
         self.thumbs.update(&ctx);
+        self.show_brand(&ctx);
         if *lock(&self.tools) == Tools::Installed {
             *lock(&self.tools) = Tools::Ready;
             self.thumbs.retry();

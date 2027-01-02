@@ -197,6 +197,18 @@ impl App {
         self.change(Command::SetFlags { id, flags });
     }
 
+    /// Every font there is, and this one.
+    pub(super) fn font_names(&self, now: &String) -> Vec<(String, String)> {
+        let (added, installed) = &*lock(&self.fonts);
+        let mut all: Vec<String> = FONTS.iter().map(|f| f.to_string()).collect();
+        for f in added.iter().chain(installed).chain([now]) {
+            if !f.is_empty() && !all.contains(f) {
+                all.push(f.clone());
+            }
+        }
+        all.into_iter().map(|f| (f.clone(), f)).collect()
+    }
+
     fn project_page(&mut self, ui: &mut Ui) {
         title(ui, t("المشروع", "Project"));
         hint(ui, t("حدد مقطعًا لترى خصائصه هنا", "Select a clip to see its settings here"));
@@ -257,6 +269,7 @@ impl App {
                 self.change(files::duration(end));
             }
         }
+        self.brand_part(ui);
         self.camera(ui);
     }
 
@@ -493,16 +506,7 @@ impl App {
                     ui.memory_mut(|m| m.request_focus(id));
                 }
                 changed |= self.fields.show(ui, id, text, options).changed;
-                let fonts = {
-                    let (added, installed) = &*lock(&self.fonts);
-                    let mut all: Vec<String> = FONTS.iter().map(|f| f.to_string()).collect();
-                    for f in added.iter().chain(installed).chain([&*font]) {
-                        if !f.is_empty() && !all.contains(f) {
-                            all.push(f.clone());
-                        }
-                    }
-                    all.into_iter().map(|f| (f.clone(), f)).collect::<Vec<_>>()
-                };
+                let fonts = self.font_names(font);
                 if font.is_empty() {
                     *font = "Cairo".into();
                 }

@@ -304,6 +304,10 @@ pub enum Command {
         name: Option<String>,
     },
     /// Copies a page with everything on it and opens the copy. Returns its id.
+    /// Puts the brand's colours and fonts on every page. get_project tells the user's own brand.
+    ApplyBrand {
+        brand: Brand,
+    },
     /// Pages of another project, as they are. Their files must already be where the pages say.
     #[schemars(skip)]
     InsertPages {
@@ -1210,6 +1214,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let layer = p.layers.remove(i);
             p.layers.insert(index.min(p.layers.len()), layer);
         }
+        Command::ApplyBrand { brand } => brand::put(p, &brand)?,
         Command::SetDesign { on } => p.design = on,
         Command::AddPage { name } => return pages::add(p, name).map(Some),
         Command::InsertPages { pages } => return pages::insert(p, pages).map(Some),

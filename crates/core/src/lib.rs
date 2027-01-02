@@ -1,4 +1,5 @@
 //! Project model and editing commands, shared by the window and the MCP server.
+mod brand;
 mod command;
 pub mod curve;
 mod designs;
@@ -10,6 +11,7 @@ pub mod space;
 mod store;
 pub(crate) mod templates;
 
+pub use brand::{contrast, Brand, MOST_COLORS};
 pub use command::{apply, parse_color, parse_srt, Caption, Command, Flags, LayerSpec, Place};
 pub use curve::Curve;
 pub use model::*;

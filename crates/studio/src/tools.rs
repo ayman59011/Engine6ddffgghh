@@ -386,6 +386,7 @@ fn describe(store: &Store) -> Answer {
     };
     let media: Vec<_> = p.media.iter().map(facts).collect();
     text(json!({ "file": store.path, "project": p, "media": media, "templates": templates,
+        "my_brand": current::Settings::load().brand,
         "my_templates": own::list().into_iter().map(|o| o.name).collect::<Vec<_>>(), "fonts": fonts }))
 }
 

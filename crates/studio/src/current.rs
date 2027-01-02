@@ -60,6 +60,10 @@ pub struct Settings {
     pub old_news: String,
     /// What draws: `graphics::CARD` or `graphics::PROCESSOR`; empty for the faster one.
     pub graphics: String,
+    /// The colours and fonts of the user's brand.
+    pub brand: studio_core::Brand,
+    /// File of the brand's logo in the home folder; empty without one.
+    pub logo: String,
 }
 
 impl Settings {
