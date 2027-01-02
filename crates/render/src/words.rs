@@ -17,7 +17,7 @@ pub struct Placed {
     pub last: bool,
 }
 
-fn right_to_left(word: &str) -> bool {
+pub(crate) fn right_to_left(word: &str) -> bool {
     word.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'))
 }
 

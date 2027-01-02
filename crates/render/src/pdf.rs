@@ -1,7 +1,7 @@
 //! Pages of a project as one PDF, or as a picture each. Every page is a picture, so it looks exactly
 //! as it does in the window, whatever fonts and effects it uses. Its words lie over it unseen, to be
 //! found, marked and copied.
-use crate::words::Placed;
+use crate::words::{right_to_left, Placed};
 use crate::{media, Renderer};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -148,14 +148,26 @@ fn write_words(content: &mut Content, words: &[Placed], letters: &[char], k: f32
         let length = |v: [f32; 2]| v[0].hypot(v[1]).max(1e-3);
         let (wide, size) = (length(w.along), length(w.up));
         let count = w.text.chars().count().max(1) as f32;
-        let (x, y) = (w.along.map(|v| v / wide), w.up.map(|v| v / size));
-        // Arabic goes on to the left, letter by letter in the order of reading.
+        // Readers expect letters from left to right as they are seen, and turn Arabic round themselves.
+        let turned = right_to_left(&w.text);
+        let level = if turned { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+        let bidi = unicode_bidi::ParagraphBidiInfo::new(&w.text, Some(level));
+        let seen = bidi.reorder_line(0..w.text.len());
+        let begin = if turned { [w.start[0] + w.along[0], w.start[1] + w.along[1]] } else { w.start };
+        let side = if turned { -wide } else { wide };
+        let (x, y) = (w.along.map(|v| v / side), w.up.map(|v| v / size));
         let letter = wide / count;
-        content.set_text_matrix([x[0], -x[1], y[0], -y[1], w.start[0] * k, tall - w.start[1] * k]);
+        content.set_text_matrix([x[0], -x[1], y[0], -y[1], begin[0] * k, tall - begin[1] * k]);
         content.set_horizontal_scaling(letter / (WIDE / 1000.0 * size) * 100.0);
         let space = if w.last { "" } else { " " };
-        let codes: Vec<usize> =
-            w.text.chars().chain(space.chars()).filter_map(|c| letters.binary_search(&c).ok()).collect();
+        let (before, after) = if turned { (space, "") } else { ("", space) };
+        if turned && !w.last {
+            // The space is on the left of the word.
+            let begin = [begin[0] - x[0] * letter, begin[1] - x[1] * letter];
+            content.set_text_matrix([x[0], -x[1], y[0], -y[1], begin[0] * k, tall - begin[1] * k]);
+        }
+        let all = before.chars().chain(seen.chars()).chain(after.chars());
+        let codes: Vec<usize> = all.filter_map(|c| letters.binary_search(&c).ok()).collect();
         for same in codes.chunk_by(|a, b| a / EACH == b / EACH) {
             content.set_font(Name(format!("F{}", same[0] / EACH).as_bytes()), size * k);
             let bytes: Vec<u8> = same.iter().map(|c| (c % EACH) as u8 + 1).collect();
