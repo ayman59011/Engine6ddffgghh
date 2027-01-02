@@ -60,6 +60,7 @@ impl Renderer {
                 a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 12)
             };
             let scale = l.scale.at(t);
+            let whole_scale = scale * crate::along(p, l, t).get_scale().0;
             // A picture that was cut is placed by the middle of what is left.
             let side = |size: u32, a: f32, b: f32| -(size as f32) * (a + 1.0 - b) / 2.0;
             let place = Transform::from_translate(
@@ -68,7 +69,8 @@ impl Renderer {
             )
             .post_scale(scale, scale)
             .post_rotate(l.rotation.at(t))
-            .post_translate(l.x.at(t), l.y.at(t));
+            .post_translate(l.x.at(t), l.y.at(t))
+            .post_concat(crate::along(p, l, t));
             let map = |x: f32, y: f32| {
                 let mut at = Point::from_xy(x, y);
                 place.map_point(&mut at);
@@ -82,7 +84,7 @@ impl Renderer {
                 let seen =
                     count(whole, [most(0, f32::min), most(1, f32::min), most(0, f32::max), most(1, f32::max)], differs);
                 let drawn = count(&pix, [left, top, right, bottom], |i| pix.data()[i * 4 + 3] > 64);
-                if drawn == 0.0 || seen < 0.6 * drawn * (scale * zoom).powi(2) {
+                if drawn == 0.0 || seen < 0.6 * drawn * (whole_scale * zoom).powi(2) {
                     continue;
                 }
                 let (a, b) = if right_to_left(&w.text) { (right, left) } else { (left, right) };

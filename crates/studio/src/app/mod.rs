@@ -520,6 +520,34 @@ impl App {
         self.change(Command::Group { ids, on });
     }
 
+    /// Makes a layer that draws nothing in the middle of the selected ones, and lets them go along with it.
+    fn control(&mut self) {
+        let (p, new) = (&self.project, self.project.next_id);
+        let all: Vec<&Layer> = self.selected.iter().filter_map(|id| p.layer(*id)).collect();
+        let seen = |l: &&&Layer| !matches!(l.content, Content::Audio { .. });
+        // What already goes along with one of them comes with that one.
+        let first = |l: &&&Layer| !p.parents(l).iter().any(|q| self.selected.contains(&q.id));
+        let all: Vec<&Layer> = all.iter().filter(seen).filter(first).copied().collect();
+        if all.is_empty() {
+            return;
+        }
+        let middle = |l: &&Layer| Plane::of(p, l, self.time)?.to_canvas([0.0, 0.0]);
+        let places: Vec<[f32; 2]> = all.iter().filter_map(middle).collect();
+        let mean = |i: usize| places.iter().map(|p| p[i]).sum::<f32>() / places.len().max(1) as f32;
+        let layer = LayerSpec {
+            content: Content::Control {},
+            name: Some(t("تحكم", "Control").into()),
+            start: all.iter().map(|l| l.start).reduce(f32::min),
+            end: all.iter().map(|l| l.end).reduce(f32::max),
+            x: Some(mean(0)),
+            y: Some(mean(1)),
+            ..LayerSpec::default()
+        };
+        let link = |l: &&Layer| Command::SetParent { id: l.id, parent: Some(new), t: self.time, fade: false };
+        let links: Vec<Command> = all.iter().map(link).collect();
+        self.change_all([Command::AddLayer { layer }].into_iter().chain(links).collect());
+    }
+
     /// Selects layers that were just made, copies of others with these groups, and groups them like those.
     fn select_copies(&mut self, from: u64, groups: &[u64]) {
         let mut made: Vec<u64> = self.project.layers.iter().map(|l| l.id).filter(|id| *id >= from).collect();
@@ -723,7 +751,16 @@ impl App {
     }
 
     fn duplicate(&mut self) {
-        let commands = self.selected.iter().map(|id| Command::DuplicateLayer { id: *id }).collect();
+        let mut commands: Vec<Command> = self.selected.iter().map(|id| Command::DuplicateLayer { id: *id }).collect();
+        // A copy of a parent and its child: the one goes along with the other.
+        let place = |id: u64| self.selected.iter().position(|s| *s == id).map(|i| self.project.next_id + i as u64);
+        for id in &self.selected {
+            let link = self.project.layer(*id).and_then(|l| l.parent.as_ref());
+            if let Some((link, parent)) = link.and_then(|q| Some((q, place(q.layer)?))) {
+                let (id, parent) = (place(*id).unwrap_or(0), Some(parent));
+                commands.push(Command::SetParent { id, parent, t: self.time, fade: link.fade });
+            }
+        }
         let groups: Vec<u64> = self.selected.iter().filter_map(|id| self.project.layer(*id)).map(|l| l.group).collect();
         let from = self.project.next_id;
         if self.change_all(commands).is_some() {
@@ -734,6 +771,13 @@ impl App {
     /// Puts the selected layers on the clipboard, where another project can pick them up too.
     fn copy(&mut self, ctx: &egui::Context) {
         let layers: Vec<&Layer> = self.project.layers.iter().filter(|l| self.selected.contains(&l.id)).collect();
+        let first = layers.iter().map(|l| l.start).fold(f32::MAX, f32::min);
+        // Each stays where it is without its parent. Parents that come along are named, and linked again there.
+        let alone = |l: &Layer| {
+            let parent = l.parent.clone().filter(|q| self.selected.contains(&q.layer));
+            Layer { parent, ..links::set_free(&self.project, l, first) }
+        };
+        let layers: Vec<Layer> = layers.into_iter().map(alone).collect();
         if !layers.is_empty() {
             ctx.copy_text(serde_json::to_string(&layers).unwrap_or_default());
         }
@@ -744,8 +788,14 @@ impl App {
         let first = layers.iter().map(|l| l.start).fold(f32::MAX, f32::min);
         let (time, from) = (self.time, self.project.next_id);
         let groups: Vec<u64> = layers.iter().map(|l| l.group).collect();
-        let commands =
-            layers.into_iter().map(|l| Command::Paste { start: time + l.start - first, layer: Box::new(l) }).collect();
+        let place = |id: u64| layers.iter().position(|l| l.id == id).map(|i| from + i as u64);
+        let linked = |(i, l): (usize, &Layer)| {
+            let q = l.parent.as_ref()?;
+            Some(Command::SetParent { id: from + i as u64, parent: Some(place(q.layer)?), t: time, fade: q.fade })
+        };
+        let links: Vec<Command> = layers.iter().enumerate().filter_map(linked).collect();
+        let commands = layers.into_iter().map(|l| Command::Paste { start: time + l.start - first, layer: Box::new(l) });
+        let commands = commands.chain(links).collect();
         if self.change_all(commands).is_some() {
             self.select_copies(from, &groups);
         }

@@ -411,7 +411,12 @@ impl App {
                     let l = self.project.layer(*id).filter(|l| !l.locked)?;
                     self.middle(l).map(|m| (*id, m.x, m.y))
                 };
-                let layers = self.selected.iter().filter_map(place).collect();
+                // What goes along with another selected layer is taken along by that one.
+                let along = |id: &&u64| {
+                    let l = self.project.layer(**id);
+                    l.is_some_and(|l| self.project.parents(l).iter().any(|q| self.selected.contains(&q.id)))
+                };
+                let layers = self.selected.iter().filter(|id| !along(id)).filter_map(place).collect();
                 let now = self.current();
                 let (scale, rotation) = now.map_or((1.0, 0.0), |l| (l.scale.at(t), l.rotation.at(t)));
                 let handle = handle.unwrap_or(Handle::Body);
@@ -438,6 +443,15 @@ impl App {
         }
         if self.canvas.guides.1 {
             painter.hline(rect.x_range(), rect.center().y, bright);
+        }
+        // Layers that draw nothing show as a cross, to be taken hold of.
+        for l in self.project.layers.iter().filter(|l| l.active(t) && l.content == (Content::Control {})) {
+            let Some(at) = self.middle(l).filter(|_| !self.playing).map(|m| rect.min + m * fit) else { continue };
+            for line in [[at - vec2(9.0, 0.0), at + vec2(9.0, 0.0)], [at - vec2(0.0, 9.0), at + vec2(0.0, 9.0)]] {
+                painter.line_segment(line, Stroke::new(3.0, BACK));
+                painter.line_segment(line, Stroke::new(1.5, KEY));
+            }
+            painter.circle_stroke(at, 5.0, Stroke::new(1.5, KEY));
         }
         for id in &self.selected {
             let Some(l) = self.project.layer(*id).filter(|l| l.active(t)) else { continue };

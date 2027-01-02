@@ -126,6 +126,17 @@ pub fn resolve(base: &Path, path: &str) -> PathBuf {
     base.join(path)
 }
 
+/// Side of the empty picture of a layer that draws nothing, to be taken hold of in the window.
+const CONTROL: u32 = 100;
+
+/// What the parents of a layer that lies flat on the canvas do to it.
+fn along(p: &Project, l: &Layer, t: f32) -> Transform {
+    p.carried(l, t).map_or(Transform::identity(), |f| {
+        let [x, y, sx, kx, ky, sy] = [f.b[0], f.b[1], f.a[0][0], f.a[0][1], f.a[1][0], f.a[1][1]].map(|v| v as f32);
+        Transform::from_row(sx, ky, kx, sy, x, y)
+    })
+}
+
 /// The largest scale that a layer reaches, to choose how finely to read its file.
 fn largest_scale(l: &Layer) -> f32 {
     l.scale.keys.iter().map(|k| k.v.abs()).fold(l.scale.value.abs(), f32::max)
@@ -174,6 +185,7 @@ impl Renderer {
             let (dx, dy) = (enter.dx - exit.dx + sway.dx, enter.dy - exit.dy + sway.dy);
             let scale = layer.scale.at(t) * enter.scale * exit.scale * sway.scale;
             let opacity = layer.opacity.at(t).clamp(0.0, 1.0) * layer.fade(t) * enter.opacity * exit.opacity;
+            let opacity = opacity * p.let_through(layer, t);
             if opacity <= 0.0 || scale.abs() < 1e-3 {
                 continue;
             }
@@ -218,7 +230,11 @@ impl Renderer {
                 .post_scale(side(layer.flip_x), side(layer.flip_y))
                 .post_rotate(layer.rotation.at(t) + sway.turn + enter.turn - exit.turn)
                 .post_translate(layer.x.at(t) + dx, layer.y.at(t) + dy)
+                .post_concat(along(p, layer, t))
                 .post_scale(zoom, zoom);
+            if transform.invert().is_none() {
+                continue;
+            }
             all.push((source, paint, Place::Flat(transform)));
         }
         if let Some(done) = self.on_card(&canvas, &all) {
@@ -458,6 +474,7 @@ impl Renderer {
             Content::Chart(c) => figures::chart(&mut self.text, c, key.shown as f32 / 10_000.0),
             Content::Table(c) => figures::table(&mut self.text, c, key.shown as f32 / 10_000.0),
             Content::Qr(c) => figures::qr(c),
+            Content::Control {} => Pixmap::new(CONTROL, CONTROL),
             Content::Particles(p) => particles::draw(p, key.frame as f32 / fps.max(1) as f32, key.density),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path), key.density)?),
             Content::Video { path, .. } => {

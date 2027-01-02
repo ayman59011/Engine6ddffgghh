@@ -245,6 +245,18 @@ pub enum Command {
         id: u64,
         skin: Option<Skin>,
     },
+    /// Lets a layer go along with another one from now on: placed, turned, scaled and tilted with it, as a child
+    /// in After Effects. It stays where it is at `t`, and its own keyframes still count. Without `parent` it is set
+    /// free as it is at `t`. A `control` layer, which draws nothing, can be the parent of many. Slides,
+    /// transitions and repeating motion of the parent are not passed on.
+    SetParent {
+        id: u64,
+        parent: Option<u64>,
+        t: f32,
+        /// Becomes transparent with the parent too.
+        #[serde(default)]
+        fade: bool,
+    },
     /// Ties two or more layers together, so that the window selects and moves them as one, or unties them.
     Group {
         ids: Vec<u64>,
@@ -448,6 +460,7 @@ fn check_content(c: &Content) -> Result<(), String> {
             }
             check_color(color)
         }
+        Content::Control {} => Ok(()),
         Content::Image { path } => check_path(path),
         Content::Video { path, offset, volume } | Content::Audio { path, offset, volume } => {
             finite(*offset, "offset")?;
@@ -499,6 +512,7 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         Content::Chart(_) => "Chart",
         Content::Table(_) => "Table",
         Content::Qr(_) => "Code",
+        Content::Control {} => "Control",
         Content::Image { .. } => "Image",
         Content::Video { .. } => "Video",
         Content::Audio { .. } => "Audio",
@@ -871,11 +885,13 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         }
         Command::RemoveLayer { id } => {
             let i = index_of(p, id)?;
+            links::release(p, id);
             p.layers.remove(i);
             end_lone_groups(p);
         }
         Command::RippleDelete { id } => {
             let i = index_of(p, id)?;
+            links::release(p, id);
             let gone = p.layers.remove(i);
             // A layer that owned its row leaves the row to the others.
             ripple(p, gone.row(), gone.end, gone.start - gone.end);
@@ -1005,6 +1021,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 Content::Image { path: old } => {
                     old.clone_from(&path);
                     l.rescale(larger);
+                    links::rest_changes(p, id, |rest| rest.scale(1.0 / larger as f64));
                     add_media(p, path);
                     return Ok(None);
                 }
@@ -1023,6 +1040,7 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 Some(s) if larger != 1.0 => (s.from, s.to) = (s.from - skipped, s.to - skipped),
                 s => *s = None,
             }
+            links::rest_changes(p, id, |rest| rest.scale(1.0 / larger as f64));
             add_media(p, path);
         }
         Command::SetSkin { id, skin } => {
@@ -1057,6 +1075,11 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 finite(c.to, "to")?;
             }
             p.layers[i].cutout = cutout;
+        }
+        Command::SetParent { id, parent, t, fade } => {
+            finite(t, "t")?;
+            let i = index_of(p, id)?;
+            links::set(p, i, parent, t, fade)?;
         }
         Command::Group { ids, on } => {
             for id in &ids {
@@ -1219,6 +1242,9 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 each(&mut l.y, &|v| h / 2.0 + (v - old_h / 2.0) * k);
                 each(&mut l.scale, &|v| v * k);
                 each(&mut l.z, &|v| v * deep);
+                if let Some(link) = &mut l.parent {
+                    link.moves([old_w, old_h], [w, h], k, deep);
+                }
             }
         }
         Command::RemoveMedia { path } => p.media.retain(|m| *m != path),
@@ -1244,6 +1270,8 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
             let by = start - copy.start;
             shift(&mut copy, by);
             (copy.id, copy.track, copy.group) = (id, 0, 0);
+            // The number of its parent may mean another layer here.
+            copy.parent = None;
             p.layers.push(copy);
             return Ok(Some(id));
         }

@@ -45,7 +45,8 @@ impl Renderer {
     pub fn covering(&mut self, p: &Project) -> Result<Covering, String> {
         let canvas = (p.width as f32, p.height as f32);
         let mut found = Vec::new();
-        for l in p.layers.iter().filter(|l| l.visible && l.mask.is_none()) {
+        // What goes along with another layer is placed by that one.
+        for l in p.layers.iter().filter(|l| l.visible && l.mask.is_none() && l.parent.is_none()) {
             if !matches!(
                 l.content,
                 Content::Video { .. } | Content::Image { .. } | Content::Rect { .. } | Content::Particles(_)
@@ -94,6 +95,14 @@ pub fn resized(p: &Project, (width, height): (u32, u32), covering: &Covering) ->
         each(&mut to.x, &from.x, &|v| new.0 / 2.0 + (v - old.0 / 2.0) * k);
         each(&mut to.y, &from.y, &|v| new.1 / 2.0 + (v - old.1 / 2.0) * k);
         each(&mut to.scale, &from.scale, &|v| v * k);
+        for child in &mut out.layers {
+            let before = p.layer(child.id).and_then(|l| l.parent.clone()).filter(|q| q.layer == *id);
+            if let (Some(link), Some(mut before)) = (&mut child.parent, before) {
+                before.moves([old.0, old.1], [new.0, new.1], k, 1.0);
+                before.rest[11] = link.rest[11];
+                *link = before;
+            }
+        }
     }
     Ok(out)
 }

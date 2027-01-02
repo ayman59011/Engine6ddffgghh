@@ -72,7 +72,11 @@ fn colors_of(l: &mut Layer) -> Vec<(&mut String, f32)> {
             all.extend([(&mut c.color, area), (&mut c.board, below), (&mut c.ink, 1.0)]);
         }
         // A QR code in other colours may not be read any more.
-        Content::Qr(_) | Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => {}
+        Content::Control {}
+        | Content::Qr(_)
+        | Content::Image { .. }
+        | Content::Video { .. }
+        | Content::Audio { .. } => {}
     }
     if let Some(g) = &mut l.gradient {
         all.push((&mut g.from, area / 2.0));

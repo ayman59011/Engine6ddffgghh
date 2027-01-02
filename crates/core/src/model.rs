@@ -1,5 +1,6 @@
 use crate::curve::Curve;
 use crate::figures::{Chart, Qr, Table};
+use crate::links::Link;
 use crate::outline::Outline;
 use crate::pace::{self, Pace};
 use crate::pages::Page;
@@ -124,6 +125,8 @@ pub struct Layer {
     /// The video layer with something in it that this layer goes along with, or 0. Its place and size then
     /// change as one path.
     pub follows: u64,
+    /// The layer that this one goes along with: placed, turned, scaled and tilted with it.
+    pub parent: Option<Link>,
     /// Protected from changes in the window.
     pub locked: bool,
     pub muted: bool,
@@ -197,6 +200,7 @@ impl Default for Layer {
             track: 0,
             group: 0,
             follows: 0,
+            parent: None,
             locked: false,
             muted: false,
             x: Track::fixed(0.0),
@@ -755,6 +759,8 @@ pub enum Content {
     Table(Table),
     /// A code to be read with a phone's camera.
     Qr(Qr),
+    /// Draws nothing. Other layers go along with it as their parent.
+    Control {},
     Image {
         path: String,
     },

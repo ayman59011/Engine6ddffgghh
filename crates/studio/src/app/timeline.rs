@@ -828,6 +828,10 @@ impl App {
         if menu_item(ui, icons::GROUP, word, keys, self.selected.len() > 1) {
             self.group(!grouped);
         }
+        let word = t("اربطها بطبقة تحكم", "Link to a control layer");
+        if menu_item(ui, icons::LINK, word, "", any) {
+            self.control();
+        }
         if menu_item(ui, icons::DELETE, t("حذف", "Delete"), "Delete", any) {
             self.delete(false);
         }

@@ -1,5 +1,6 @@
 //! Depth, tilt and the camera: where each place of a layer is on the canvas.
 //! Everything that draws or points at a layer uses this, so that they agree.
+use crate::links::Frame;
 use crate::model::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -99,7 +100,7 @@ impl Pose {
     }
 }
 
-type Matrix = [[f64; 3]; 3];
+pub(crate) type Matrix = [[f64; 3]; 3];
 
 /// Takes places on a layer, in its own pixels from its middle, to the canvas and back.
 #[derive(Clone, Copy, Debug)]
@@ -116,7 +117,7 @@ fn times(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
 }
 
 /// Turns a place, or a direction, sideways and then up and down.
-fn lean([x, y, z]: [f64; 3], up: f32, side: f32) -> [f64; 3] {
+pub(crate) fn lean([x, y, z]: [f64; 3], up: f32, side: f32) -> [f64; 3] {
     let (sin, cos) = (side as f64).to_radians().sin_cos();
     let (x, z) = (x * cos - z * sin, x * sin + z * cos);
     let (sin, cos) = (up as f64).to_radians().sin_cos();
@@ -147,9 +148,12 @@ impl Plane {
         let (sin, cos) = (pose.rotation as f64).to_radians().sin_cos();
         let (sx, sy) = (side(pose.flip.0), side(pose.flip.1));
         let seen = |v: [f64; 3]| roll(lean(v, leaning.0, leaning.1));
-        let along = |v: [f64; 3]| seen(lean(v, pose.tilt_x, pose.tilt_y));
+        // What its parents do to it comes before the camera.
+        let parents = p.carried(l, t).unwrap_or(Frame::SAME);
+        let along = |v: [f64; 3]| seen(parents.turn(lean(v, pose.tilt_x, pose.tilt_y)));
         let (u, v) = (along([sx * cos, sx * sin, 0.0]), along([-sy * sin, sy * cos, 0.0]));
-        let place = [pose.x as f64 - middle.0 - at.0, pose.y as f64 - middle.1 - at.1, pose.z as f64];
+        let [x, y, z] = parents.place([pose.x, pose.y, pose.z].map(f64::from));
+        let place = [x - middle.0 - at.0, y - middle.1 - at.1, z];
         let o = seen(place);
         // How many times its usual distance from the camera each place is.
         let far = [u[2] / usual, v[2] / usual, 1.0 / zoom + o[2] / usual];
@@ -207,7 +211,7 @@ impl Plane {
     }
 }
 
-fn inverse(m: &Matrix) -> Option<Matrix> {
+pub(crate) fn inverse(m: &Matrix) -> Option<Matrix> {
     let minor = |r: usize, c: usize| {
         let (a, b) = ((r + 1) % 3, (r + 2) % 3);
         let (d, e) = ((c + 1) % 3, (c + 2) % 3);
@@ -222,21 +226,28 @@ impl Project {
     /// Whether the layer is anywhere but flat on the canvas at some moment.
     pub fn in_space(&self, l: &Layer) -> bool {
         let used = |t: &Track| t.value != 0.0 || !t.keys.is_empty();
-        (self.camera.is_some() && !l.pinned) || used(&l.z) || used(&l.tilt_x) || used(&l.tilt_y)
+        let deep = |l: &Layer| used(&l.z) || used(&l.tilt_x) || used(&l.tilt_y);
+        (self.camera.is_some() && !l.pinned) || deep(l) || self.parents(l).into_iter().any(deep)
     }
 
     /// About how many times as large as usual the nearest part of a layer is seen at most.
     pub fn nearest(&self, l: &Layer) -> f32 {
+        let grown = self.grown(l);
         if !self.in_space(l) {
-            return 1.0;
+            return grown;
         }
         let all = |t: &Track| t.keys.iter().map(|k| k.v).chain([t.value]).collect::<Vec<f32>>();
         let camera = self.camera.as_ref().filter(|_| !l.pinned);
         let zoom = camera.map_or(1.0, |c| all(&c.zoom).into_iter().fold(0.05, f32::max));
         let leans = |t: &Track| all(t).into_iter().any(|v| v != 0.0);
-        let leaning = leans(&l.tilt_x) || leans(&l.tilt_y) || camera.is_some_and(|c| leans(&c.turn) || leans(&c.tilt));
-        let z = all(&l.z).into_iter().fold(f32::MAX, f32::min) / distance(self.width, self.height);
-        (1.0 / (1.0 / zoom + z).max(0.1)) * if leaning { 1.5 } else { 1.0 }
+        let tilted = |l: &Layer| leans(&l.tilt_x) || leans(&l.tilt_y);
+        let leaning = tilted(l)
+            || self.parents(l).into_iter().any(tilted)
+            || camera.is_some_and(|c| leans(&c.turn) || leans(&c.tilt));
+        let least = |l: &Layer| all(&l.z).into_iter().fold(f32::MAX, f32::min);
+        let above: f32 = self.parents(l).into_iter().map(|q| least(q).min(0.0)).sum();
+        let z = (least(l) + above) / distance(self.width, self.height);
+        grown * (1.0 / (1.0 / zoom + z).max(0.1)) * if leaning { 1.5 } else { 1.0 }
     }
 }
 

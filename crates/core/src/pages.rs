@@ -259,12 +259,14 @@ fn renumber(copy: &mut Page, first: u64) -> u64 {
     };
     for l in &mut copy.layers {
         [&mut l.id, &mut l.track, &mut l.group, &mut l.follows].into_iter().for_each(&mut renew);
+        l.parent.iter_mut().for_each(|q| renew(&mut q.layer));
     }
     first + 1 + new.len() as u64
 }
 
 fn free_number(p: &mut Project, first: u64) {
-    let largest = p.layers.iter().flat_map(|l| [l.id, l.track, l.group, l.follows]).max();
+    let parent = |l: &Layer| l.parent.as_ref().map_or(0, |q| q.layer);
+    let largest = p.layers.iter().flat_map(|l| [l.id, l.track, l.group, l.follows, parent(l)]).max();
     p.next_id = largest.unwrap_or(0).max(first) + 1;
 }
 

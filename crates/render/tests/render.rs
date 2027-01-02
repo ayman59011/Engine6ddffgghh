@@ -478,3 +478,28 @@ fn text_can_be_see_through() {
     assert_eq!(alpha("#ffffff"), 255);
     assert!((60..=68).contains(&alpha("#ffffff40")), "{}", alpha("#ffffff40"));
 }
+
+#[test]
+fn a_child_is_drawn_with_its_parent_and_a_control_layer_is_not() {
+    let mut p = Project { width: 200, height: 100, duration: 2.0, background: "#000000".into(), ..Project::default() };
+    let content = Content::Rect { width: 20.0, height: 10.0, color: "#ff0000".into(), radius: 0.0 };
+    let box_ = LayerSpec { content, x: Some(50.0), y: Some(50.0), ..LayerSpec::default() };
+    let child = apply(&mut p, Command::AddLayer { layer: box_ }).unwrap().unwrap();
+    let mut r = Renderer::new(".");
+    let alone = r.frame(&p, 0.0, 1.0).unwrap();
+    let control = LayerSpec { content: Content::Control {}, ..LayerSpec::default() };
+    let parent = apply(&mut p, Command::AddLayer { layer: control }).unwrap().unwrap();
+    apply(&mut p, Command::SetParent { id: child, parent: Some(parent), t: 0.0, fade: true }).unwrap();
+    assert!(r.frame(&p, 0.0, 1.0).unwrap().data() == alone.data());
+    // Half a turn around the middle of the canvas, and in the other way of drawing too.
+    let red = |r: &mut Renderer, p: &Project, x, y| r.frame(p, 0.0, 1.0).unwrap().pixel(x, y).unwrap().red();
+    apply(&mut p, Command::Set { id: parent, prop: Prop::Rotation, value: 180.0 }).unwrap();
+    assert_eq!((red(&mut r, &p, 50, 50), red(&mut r, &p, 150, 50)), (0, 255));
+    p.camera = Some(Camera::default());
+    assert_eq!((red(&mut r, &p, 50, 50), red(&mut r, &p, 150, 50)), (0, 255));
+    p.camera = None;
+    apply(&mut p, Command::Set { id: parent, prop: Prop::Opacity, value: 0.5 }).unwrap();
+    assert!((120..135).contains(&red(&mut r, &p, 150, 50)));
+    apply(&mut p, Command::Set { id: parent, prop: Prop::Scale, value: 0.0 }).unwrap();
+    assert_eq!(red(&mut r, &p, 100, 50), 0);
+}

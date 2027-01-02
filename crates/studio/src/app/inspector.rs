@@ -140,6 +140,11 @@ impl App {
             };
             self.layer_head(ui, &layer);
             let sound = matches!(layer.content, Content::Audio { .. });
+            // What is not drawn has a place and a movement only.
+            let bare = layer.content == (Content::Control {});
+            if bare && !matches!(self.inspector.tab, Tab::Basic | Tab::Motion) {
+                self.inspector.tab = Tab::Motion;
+            }
             if !sound {
                 let tabs = [
                     (Tab::Basic, t("الأساسي", "Basic")),
@@ -147,7 +152,7 @@ impl App {
                     (Tab::Effects, t("المؤثرات", "Effects")),
                     (Tab::Shape, t("القص", "Crop")),
                 ];
-                segmented(ui, &mut self.inspector.tab, &tabs);
+                segmented(ui, &mut self.inspector.tab, if bare { &tabs[..2] } else { &tabs });
             }
             let tab = if sound { Tab::Basic } else { self.inspector.tab };
             ui.add_space(4.0);
@@ -363,6 +368,7 @@ impl App {
                 | Content::Chart(_)
                 | Content::Table(_)
                 | Content::Qr(_)
+                | Content::Control {}
         );
         if drawn {
             self.gradient(ui, l);
@@ -372,7 +378,15 @@ impl App {
     }
 
     fn centre(&mut self, id: u64, scale: f32) {
-        let (x, y) = (self.project.width as f32 / 2.0, self.project.height as f32 / 2.0);
+        let (mut x, mut y, mut scale) = (self.project.width as f32 / 2.0, self.project.height as f32 / 2.0, scale);
+        // In the numbers of a layer that goes along with another one, the middle is elsewhere.
+        let linked = self.project.layer(id).filter(|l| l.parent.is_some());
+        if let Some(g) = linked.and_then(|l| Plane::ground(&self.project, l, self.time)) {
+            if let Some(at) = g.to_layer([x, y]) {
+                scale /= g.scale_at(at).max(1e-3);
+                [x, y] = at;
+            }
+        }
         let set = |prop, value| Command::Set { id, prop, value };
         self.change_all(vec![set(Prop::X, x), set(Prop::Y, y), set(Prop::Scale, scale)]);
     }
@@ -400,6 +414,49 @@ impl App {
             },
         };
         self.change(command);
+    }
+
+    /// The layer that this one goes along with.
+    fn link(&mut self, ui: &mut Ui, l: &Layer) {
+        let p = &self.project;
+        let fits = |q: &&Layer| {
+            let sound = matches!(q.content, Content::Audio { .. });
+            !sound && q.id != l.id && !p.parents(q).iter().any(|o| o.id == l.id)
+        };
+        // The uppermost rows first, as on the timeline.
+        let others = p.layers.iter().rev().filter(fits).map(|q| (q.id, q.name.clone()));
+        let options: Vec<(u64, String)> = [(0, t("بلا", "None").to_string())].into_iter().chain(others).collect();
+        section(ui, t("الارتباط بطبقة", "Link to a layer"), l.parent.is_some(), |ui| {
+            let about = t(
+                "يتحرك هذا المقطع ويدور ويكبر مع الطبقة التي تختارها، وتبقى حركته الخاصة",
+                "This clip moves, turns and grows with the layer you choose, and keeps its own movement",
+            );
+            hint(ui, about);
+            let before = l.parent.as_ref().map_or(0, |q| q.layer);
+            let (mut parent, mut fade) = (before, l.parent.as_ref().is_some_and(|q| q.fade));
+            let mut changed = choose(ui, t("يتبع", "Goes with"), &mut parent, &options);
+            if before != 0 {
+                changed |= switch(ui, t("يأخذ شفافيتها أيضًا", "Fades with it too"), &mut fade);
+            }
+            if changed {
+                let parent = Some(parent).filter(|q| *q != 0);
+                self.change(Command::SetParent { id: l.id, parent, t: self.time, fade });
+            }
+            if before == 0 {
+                let about = Tip(
+                    t("طبقة تحكم جديدة", "New control layer"),
+                    t(
+                        "طبقة لا تُرسم، تحرّك كل ما يرتبط بها معًا",
+                        "A layer that is not drawn and moves everything linked to it",
+                    ),
+                    "",
+                );
+                let width = ui.available_width();
+                if button(ui, Some(icons::PLUS), about.0, false, width, about).clicked() {
+                    self.control();
+                }
+            }
+        });
     }
 
     fn depth(&mut self, ui: &mut Ui, l: &Layer) {
@@ -1196,6 +1253,12 @@ impl App {
         if video && marking {
             section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
         }
+        if l.content == (Content::Control {}) {
+            self.link(ui, l);
+            self.depth(ui, l);
+            self.keyframes(ui, l);
+            return;
+        }
         section(ui, t("الانتقالات", "Transitions"), true, |ui| {
             let (mut a, mut b) = (l.transition_in, l.transition_out);
             let changed =
@@ -1226,7 +1289,12 @@ impl App {
         if video && !marking {
             section(ui, t("تتبع عنصر", "Follow something"), true, |ui| self.following(ui, l));
         }
+        self.link(ui, l);
         self.depth(ui, l);
+        self.keyframes(ui, l);
+    }
+
+    fn keyframes(&mut self, ui: &mut Ui, l: &Layer) {
         section(ui, t("مفاتيح الحركة", "Keyframes"), true, |ui| {
             let count: usize = Prop::ALL.iter().map(|p| l.track(*p).keys.len()).sum();
             if count == 0 {
@@ -1429,6 +1497,7 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Chart(_) => (icons::CHART, rgb(44, 120, 104)),
         Content::Table(_) => (icons::TABLE, rgb(44, 120, 104)),
         Content::Qr(_) => (icons::CODE, rgb(90, 90, 110)),
+        Content::Control {} => (icons::LINK, rgb(110, 92, 40)),
         _ => (icons::SHAPES, rgb(112, 78, 160)),
     }
 }
