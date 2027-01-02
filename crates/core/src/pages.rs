@@ -130,8 +130,7 @@ impl Project {
     pub fn best_moment(&self) -> f32 {
         let whole = |l: &Layer| {
             let seconds = |t: Option<Transition>| t.map_or(0.0, |t| t.seconds);
-            let text = matches!(l.content, Content::Text { .. }) && l.text_style.reveal != Reveal::None;
-            let reveal = if text { l.text_style.reveal_seconds } else { 0.0 };
+            let reveal = l.appears();
             let (enter, exit) = (seconds(l.transition_in).max(l.fade_in).max(reveal), seconds(l.transition_out));
             let (a, b) = (l.start + enter, (l.end - exit.max(l.fade_out)).min(self.duration));
             // One that is never still for long is best in its middle.

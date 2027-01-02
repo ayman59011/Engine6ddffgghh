@@ -62,7 +62,17 @@ fn colors_of(l: &mut Layer) -> Vec<(&mut String, f32)> {
         }
         Content::Drawing { strokes, .. } => all.extend(strokes.iter_mut().map(|s| (&mut s.color, 1.0))),
         Content::Particles(p) => all.push((&mut p.color, 1.0)),
-        Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => {}
+        Content::Chart(c) => {
+            area = c.width * c.height * scale * scale;
+            all.extend([(&mut c.board, area), (&mut c.ink, 1.0)]);
+        }
+        Content::Table(c) => {
+            area = c.width * c.size * 2.1 * scale * scale;
+            let below = area * c.rows.len() as f32;
+            all.extend([(&mut c.color, area), (&mut c.board, below), (&mut c.ink, 1.0)]);
+        }
+        // A QR code in other colours may not be read any more.
+        Content::Qr(_) | Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => {}
     }
     if let Some(g) = &mut l.gradient {
         all.push((&mut g.from, area / 2.0));
@@ -156,34 +166,38 @@ pub(crate) fn put(p: &mut Project, brand: &Brand) -> Result<(), String> {
         };
         let largest = layers.iter().map(size).fold(0.0, f32::max);
         for l in layers.iter_mut() {
-            let wanted = if size(l) >= largest * 0.7 { &brand.title_font } else { &brand.text_font };
-            if let Content::Text { font, .. } = &mut l.content {
-                if !wanted.is_empty() {
-                    font.clone_from(wanted);
-                }
+            let wanted = if size(l) > 0.0 && size(l) >= largest * 0.7 { &brand.title_font } else { &brand.text_font };
+            if let Some(font) = l.content.font_mut().filter(|_| !wanted.is_empty()) {
+                font.clone_from(wanted);
             }
         }
+        changed |= layers.iter().any(|l| matches!(l.content, Content::Chart(_)));
         if !changed {
             continue;
         }
         for i in 0..layers.len() {
             let l = &layers[i];
-            let Content::Text { color, .. } = &l.content else { continue };
+            let Some(color) = l.content.ink() else { continue };
             if l.gradient.is_some() {
                 continue;
             }
             let t = (l.start + l.end.min(duration)) / 2.0;
             let at = (l.x.at(t), l.y.at(t));
-            let box_ = parse_color(&l.text_style.background).filter(|c| c[3] > 160);
+            let box_ = parse_color(l.content.board().unwrap_or(&l.text_style.background)).filter(|c| c[3] > 160);
             let below = || layers[..i].iter().rev().find_map(|o| ground(o, at, t));
             let Some(under) = box_.or_else(below).or_else(|| parse_color(background)) else { continue };
             let Some(now) = parse_color(color) else { continue };
             if contrast(now, under) < 3.0 {
                 let (white, black) = ([255; 4], [17, 17, 17, 255]);
                 let better = if contrast(white, under) >= contrast(black, under) { "#ffffff" } else { "#111111" };
-                if let Content::Text { color, .. } = &mut layers[i].content {
+                if let Some(color) = layers[i].content.ink_mut() {
                     *color = better.into();
                 }
+            }
+        }
+        for l in layers.iter_mut() {
+            if let Content::Chart(c) = &mut l.content {
+                c.put_brand(&own);
             }
         }
     }
@@ -267,5 +281,29 @@ mod tests {
         let bad = Brand { colors: vec!["red".into()], ..Brand::default() };
         assert!(apply(&mut p, Command::ApplyBrand { brand: bad }).is_err());
         assert!(p == before);
+    }
+
+    #[test]
+    fn a_chart_takes_the_brand_and_a_code_keeps_its_own_colours() {
+        let mut p = design();
+        let chart = Chart {
+            names: vec!["a".into()],
+            series: vec![Series { name: "s".into(), values: vec![1.0] }],
+            board: "#ffffff".into(),
+            ink: "#222222".into(),
+            ..Chart::default()
+        };
+        let code = Qr { text: "x".into(), color: "#400000".into(), ..Qr::default() };
+        for content in [Content::Chart(chart), Content::Qr(code.clone())] {
+            apply(&mut p, Command::AddLayer { layer: LayerSpec { content, ..LayerSpec::default() } }).unwrap();
+        }
+        let colors = vec!["#fff3c0".into(), "#401060".into()];
+        let brand = Brand { colors, title_font: "Lalezar".into(), text_font: "Tajawal".into() };
+        apply(&mut p, Command::ApplyBrand { brand }).unwrap();
+        let of = |i: usize| &p.layers[p.layers.len() - i].content;
+        let Content::Chart(c) = of(2) else { panic!() };
+        // The pale one cannot be seen on white.
+        assert_eq!((c.colors.as_slice(), c.font.as_str()), (&["#401060".to_string()][..], "Tajawal"));
+        assert_eq!(*of(1), Content::Qr(code));
     }
 }

@@ -106,6 +106,9 @@ impl App {
                 self.speech.open = false;
             }
         }
+        if self.sheet.is_some() && modal(ctx, "sheet", 620.0, t("البيانات", "Data"), |ui| self.sheet_page(ui)) {
+            self.sheet = None;
+        }
         if self.sheets.is_some() {
             let head = t("إضافة ملف PDF", "Add a PDF");
             if modal(ctx, "sheets", 440.0, head, |ui| self.sheets_page(ui)) {

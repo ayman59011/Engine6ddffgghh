@@ -6,6 +6,7 @@ mod catalog;
 mod collage;
 mod dialogs;
 mod edit;
+mod figures;
 mod hand;
 mod icons;
 mod inspector;
@@ -204,6 +205,7 @@ pub struct App {
     speech: speech::State,
     narration: narration::State,
     /// A PDF to add, how many pages it has, and the first and last that are wanted.
+    sheet: Option<figures::Sheet>,
     sheets: Option<(PathBuf, usize, usize, usize)>,
     /// A newer version of the app, once it is known.
     news: Arc<Mutex<Option<crate::news::News>>>,
@@ -325,6 +327,7 @@ impl App {
             assistant: assistant::State::default(),
             speech: speech::State::default(),
             narration: narration::State::default(),
+            sheet: None,
             sheets: None,
             news: Arc::default(),
             speed: Arc::new(Mutex::new((graphics::known(), false))),

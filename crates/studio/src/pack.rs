@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use studio_core::{Content, Project, MAX_SECONDS, MAX_SIDE};
+use studio_core::{Project, MAX_SECONDS, MAX_SIDE};
 use studio_render::{fonts, lut, media};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -136,13 +136,7 @@ fn write(p: &Project, base: &Path, part: &Path, tell: &mut dyn FnMut(f32) -> boo
     let mut files: Vec<(PathBuf, String)> =
         names.of.into_iter().filter(|(f, _)| f.is_file()).map(|(f, name)| (f, format!("media/{name}"))).collect();
     files.sort_by(|a, b| a.1.cmp(&b.1));
-    let used: Vec<&str> = p
-        .all_layers()
-        .filter_map(|l| match &l.content {
-            Content::Text { font, .. } => Some(font.as_str()),
-            _ => None,
-        })
-        .collect();
+    let used: Vec<&str> = p.all_layers().filter_map(|l| l.content.font()).collect();
     let mut letters = Names::default();
     for f in fonts::files_of(&used) {
         let name = letters.name(&f);

@@ -25,6 +25,14 @@ pub struct State {
     pub write: bool,
 }
 
+impl State {
+    /// True once when the field of the selected layer should be written in.
+    pub fn wants_to_write(&mut self, ui: &Ui) -> bool {
+        // The click that asks for it would take the field's focus away again.
+        !ui.input(|i| i.pointer.any_released()) && std::mem::take(&mut self.write)
+    }
+}
+
 pub fn text_field(id: u64) -> Id {
     Id::unique(("layer text", id))
 }
@@ -348,7 +356,13 @@ impl App {
         });
         let drawn = !matches!(
             l.content,
-            Content::Video { .. } | Content::Image { .. } | Content::Drawing { .. } | Content::Particles(_)
+            Content::Video { .. }
+                | Content::Image { .. }
+                | Content::Drawing { .. }
+                | Content::Particles(_)
+                | Content::Chart(_)
+                | Content::Table(_)
+                | Content::Qr(_)
         );
         if drawn {
             self.gradient(ui, l);
@@ -502,7 +516,7 @@ impl App {
                         rows: 2, hint: t("اكتب النص هنا", "Write here"), size: 15.0, send: false
                     };
                 let id = text_field(l.id);
-                if std::mem::take(&mut self.inspector.write) {
+                if self.inspector.wants_to_write(ui) {
                     ui.memory_mut(|m| m.request_focus(id));
                 }
                 changed |= self.fields.show(ui, id, text, options).changed;
@@ -538,6 +552,9 @@ impl App {
                 changed |= number(ui, t("الارتفاع", "Height"), height, 2.0..=side * 1.5, side * 0.2, "");
                 changed |= color(ui, t("اللون", "Colour"), shade);
             }
+            Content::Chart(c) => changed |= self.chart(ui, l.id, c),
+            Content::Table(c) => changed |= self.table(ui, l.id, c),
+            Content::Qr(c) => changed |= self.code(ui, l.id, c),
             Content::Particles(p) => {
                 let kinds = ParticleKind::ALL.map(|k| (k, catalog::particle(k).to_string()));
                 changed |= choose(ui, t("النوع", "Kind"), &mut p.kind, &kinds);
@@ -1331,6 +1348,9 @@ pub fn look_of(c: &Content) -> (char, egui::Color32) {
         Content::Text { .. } => (icons::TEXT, rgb(158, 104, 38)),
         Content::Drawing { .. } => (icons::BRUSH, rgb(148, 66, 104)),
         Content::Particles(_) => (icons::PARTICLES, rgb(70, 92, 140)),
+        Content::Chart(_) => (icons::CHART, rgb(44, 120, 104)),
+        Content::Table(_) => (icons::TABLE, rgb(44, 120, 104)),
+        Content::Qr(_) => (icons::CODE, rgb(90, 90, 110)),
         _ => (icons::SHAPES, rgb(112, 78, 160)),
     }
 }

@@ -15,10 +15,12 @@ rten = "0.28"
 rten-tensor = "0.28"
 unicode-normalization = "0.1"
 unicode-bidi = "0.3"
+qrcodegen = "1.8"
 pdf-writer = "0.16.0"
 hayro = "0.10"
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"] }
 pollster = "0.4"
 
 [dev-dependencies]
+rqrr = { version = "0.12", default-features = false }
 tiny-skia = "0.12"

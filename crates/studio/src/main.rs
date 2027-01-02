@@ -6,6 +6,7 @@
 
 mod app;
 mod bring;
+mod cells;
 mod chat;
 mod collage;
 mod connect;

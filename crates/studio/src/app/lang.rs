@@ -43,7 +43,9 @@ fn visual(line: &str) -> Vec<String> {
     for run in runs {
         let text = &line[run.clone()];
         if levels[run.start].is_ltr() {
-            out.push(text.to_string());
+            // Letters beside them would say the direction, but alone ١٢٣ is turned round when it is shaped.
+            let digits = text.chars().any(|c| matches!(c, '٠'..='٩')) && !text.chars().any(char::is_alphabetic);
+            out.push(if digits { text.chars().rev().collect() } else { text.to_string() });
             continue;
         }
         let mut pieces = Vec::new();
@@ -162,6 +164,9 @@ pub fn explain(message: &str) -> String {
         ("nothing was marked", "لم تحدد شيئًا بعد. مرّر الفرشاة على العنصر أولًا"),
         ("too much is marked", "التحديد يغطي معظم الصورة. اترك جزءًا من الخلفية حول العنصر"),
         ("could not write the video", "تعذّرت كتابة الفيديو الجديد. تأكد من المساحة الفارغة على القرص"),
+        ("phones cannot read it", "يجب أن يكون الرمز داكنًا على خلفية فاتحة حتى يقرأه الهاتف"),
+        ("a chart has 1 to", "الرسم البياني يحتاج من 1 إلى 200 اسم، ومن 1 إلى 8 أعمدة أرقام"),
+        ("a table has 1 to", "الجدول يتسع لـ60 صفًا و20 عمودًا"),
         ("only a picture or video can", "هذه الأداة للصور والفيديو فقط"),
         ("too short", "هذا المقطع قصير جدًا"),
         ("cancelled", "أُلغي التصدير"),
@@ -197,6 +202,9 @@ pub fn layer_name(name: &str) -> String {
         "Drawing" => "رسم",
         "Text" => "نص",
         "Particles" => "جسيمات",
+        "Chart" => "رسم بياني",
+        "Table" => "جدول",
+        "Code" => "رمز",
         "Image" => "صورة",
         "Video" => "فيديو",
         "Audio" => "صوت",
@@ -218,6 +226,8 @@ mod tests {
         assert_eq!(drawn("أضف نص جديد"), "جديد نص أضف");
         assert_eq!(drawn("تصدير MP4 الآن"), "الآن MP4 تصدير");
         assert_eq!(drawn("مقاس 1920×1080"), "1920×1080 مقاس");
+        // Turned round here, as shaping turns it back.
+        assert_eq!(drawn("رقم ١٢٣"), "٣٢١ رقم");
         assert_eq!(drawn("Plain text (1)"), "Plain text (1)");
     }
 }

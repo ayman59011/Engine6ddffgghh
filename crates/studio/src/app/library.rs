@@ -421,6 +421,9 @@ impl App {
             let layer = LayerSpec { content, start: Some(start), end: Some(end), ..LayerSpec::default() };
             self.change(Command::AddLayer { layer });
         }
+        section(ui, t("رسوم بيانية وجداول ورمز QR", "Charts, tables and QR codes"), true, |ui| {
+            self.figures(ui)
+        });
         section(ui, t("ملصقات", "Stickers"), true, |ui| self.stickers(ui));
         let (w, h) = (self.project.width as f32, self.project.height as f32);
         let all = catalog::particles(w, h);

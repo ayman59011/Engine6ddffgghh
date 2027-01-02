@@ -1,4 +1,5 @@
 use crate::curve::Curve;
+use crate::figures::{Chart, Qr, Table};
 use crate::outline::Outline;
 use crate::pace::{self, Pace};
 use crate::pages::Page;
@@ -711,6 +712,12 @@ pub enum Content {
     },
     /// Snow, rain, sparks and the like, moving over an area.
     Particles(Particles),
+    /// Numbers as columns, bars, a line or a pie.
+    Chart(Chart),
+    /// Words and numbers in rows and columns.
+    Table(Table),
+    /// A code to be read with a phone's camera.
+    Qr(Qr),
     Image {
         path: String,
     },
@@ -728,6 +735,66 @@ pub enum Content {
         #[serde(default = "one")]
         volume: f32,
     },
+}
+
+impl Content {
+    /// Name of the font of its words, if it has any.
+    pub fn font(&self) -> Option<&str> {
+        match self {
+            Content::Text { font, .. } | Content::Chart(Chart { font, .. }) | Content::Table(Table { font, .. }) => {
+                Some(font)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn font_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Content::Text { font, .. } | Content::Chart(Chart { font, .. }) | Content::Table(Table { font, .. }) => {
+                Some(font)
+            }
+            _ => None,
+        }
+    }
+
+    /// Colour of its words.
+    pub(crate) fn ink(&self) -> Option<&String> {
+        match self {
+            Content::Text { color: ink, .. }
+            | Content::Chart(Chart { ink, .. })
+            | Content::Table(Table { ink, .. }) => Some(ink),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ink_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Content::Text { color: ink, .. }
+            | Content::Chart(Chart { ink, .. })
+            | Content::Table(Table { ink, .. }) => Some(ink),
+            _ => None,
+        }
+    }
+
+    /// Its own ground below its words.
+    pub(crate) fn board(&self) -> Option<&String> {
+        match self {
+            Content::Chart(Chart { board, .. }) | Content::Table(Table { board, .. }) => Some(board),
+            _ => None,
+        }
+    }
+}
+
+impl Layer {
+    /// Seconds in which its words or numbers appear. 0 if they are there at once.
+    pub fn appears(&self) -> f32 {
+        match &self.content {
+            Content::Text { .. } if self.text_style.reveal != Reveal::None => self.text_style.reveal_seconds,
+            Content::Chart(c) => c.grow,
+            Content::Table(c) => c.grow,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

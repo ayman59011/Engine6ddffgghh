@@ -497,6 +497,8 @@ impl App {
         if body.double_clicked() && matches!(l.content, Content::Text { .. }) {
             self.inspector.write = true;
             self.seek(self.time.clamp(l.start, l.end - 0.01));
+        } else if body.double_clicked() {
+            self.open_sheet(l.id);
         }
         for (r, part) in [(&body, Part::Body), (&first, Part::Start), (&second, Part::End)] {
             if r.drag_started_by(egui::PointerButton::Primary) {

@@ -44,7 +44,7 @@ fn still(p: &Project) -> bool {
     let quiet = |l: &Layer| {
         let media = matches!(l.content, Content::Video { .. } | Content::Audio { .. } | Content::Particles(_));
         let tracks = [&l.x, &l.y, &l.scale, &l.rotation, &l.opacity, &l.z, &l.tilt_x, &l.tilt_y];
-        let reveal = matches!(l.content, Content::Text { .. }) && l.text_style.reveal != Reveal::None;
+        let reveal = l.appears() > 0.0;
         let whole = l.start <= 0.0 && l.end >= p.duration && l.fade_in <= 0.0 && l.fade_out <= 0.0;
         whole
             && !media

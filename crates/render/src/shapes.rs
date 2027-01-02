@@ -20,7 +20,7 @@ pub fn ellipse(w: f32, h: f32) -> Option<Path> {
 }
 
 pub fn rounded(w: f32, h: f32, radius: f32) -> Option<Path> {
-    let r = radius.clamp(0.0, w.min(h) / 2.0);
+    let r = radius.clamp(0.0, (w.min(h) / 2.0).max(0.0));
     // How far a cubic's handles reach to look like a circle.
     let k = r * 0.4477;
     let mut b = PathBuilder::new();

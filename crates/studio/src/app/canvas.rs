@@ -421,6 +421,8 @@ impl App {
         if response.double_clicked() && current.as_ref().is_some_and(|l| matches!(l.content, Content::Text { .. })) {
             self.inspector.tab = super::inspector::Tab::Basic;
             self.inspector.write = true;
+        } else if let Some(l) = current.as_ref().filter(|_| response.double_clicked()) {
+            self.open_sheet(l.id);
         }
         if !response.dragged() {
             self.canvas.grabbed = None;

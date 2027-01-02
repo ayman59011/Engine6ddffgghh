@@ -403,6 +403,24 @@ fn check_content(c: &Content) -> Result<(), String> {
             }
             check_color(&p.color)
         }
+        Content::Chart(c) => {
+            if !side(c.width) || !side(c.height) {
+                return Err("shape size is out of range".into());
+            }
+            c.check()
+        }
+        Content::Table(c) => {
+            if !side(c.width) {
+                return Err("shape size is out of range".into());
+            }
+            c.check()
+        }
+        Content::Qr(c) => {
+            if !side(c.size) {
+                return Err("shape size is out of range".into());
+            }
+            c.check()
+        }
         Content::Drawing { width, height, strokes } => {
             if !side(*width) || !side(*height) || strokes.iter().map(|s| s.points.len()).sum::<usize>() > 200_000 {
                 return Err("the drawing is too large".into());
@@ -472,6 +490,9 @@ pub(crate) fn add_layer(p: &mut Project, spec: LayerSpec) -> Result<u64, String>
         Content::Drawing { .. } => "Drawing",
         Content::Text { .. } => "Text",
         Content::Particles(_) => "Particles",
+        Content::Chart(_) => "Chart",
+        Content::Table(_) => "Table",
+        Content::Qr(_) => "Code",
         Content::Image { .. } => "Image",
         Content::Video { .. } => "Video",
         Content::Audio { .. } => "Audio",

@@ -6,6 +6,7 @@ pub mod cutout;
 mod effects;
 pub mod enlarge;
 mod export;
+mod figures;
 mod fill;
 mod film;
 pub mod fonts;
@@ -288,6 +289,12 @@ impl Renderer {
                 // They always move, in step with the project so that a cut clip goes on as before.
                 key.frame = seed;
             }
+            Content::Chart(Chart { grow, .. }) | Content::Table(Table { grow, .. }) => {
+                // The same picture from the moment it is whole.
+                let steps = (grow * p.fps as f32).ceil().max(1.0);
+                let passed = ((t - layer.start) * p.fps as f32).round().clamp(0.0, steps);
+                key.shown = if *grow > 0.0 { (passed / steps * 10_000.0) as usize } else { 10_000 };
+            }
             Content::Text { text, .. } => {
                 let st = &layer.text_style;
                 let part = ((t - layer.start) / st.reveal_seconds).clamp(0.0, 1.0);
@@ -410,6 +417,9 @@ impl Renderer {
                     other => other,
                 }
             }
+            Content::Chart(c) => figures::chart(&mut self.text, c, key.shown as f32 / 10_000.0),
+            Content::Table(c) => figures::table(&mut self.text, c, key.shown as f32 / 10_000.0),
+            Content::Qr(c) => figures::qr(c),
             Content::Particles(p) => particles::draw(p, key.frame as f32 / fps.max(1) as f32, key.density),
             Content::Image { path } => Some(self.media.image(&resolve(&self.base, path), key.density)?),
             Content::Video { path, .. } => {
