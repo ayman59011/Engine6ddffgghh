@@ -173,6 +173,10 @@ pub struct Layer {
     pub fade_out: f32,
     pub style: Style,
     pub text_style: TextStyle,
+    /// A line that the text runs along instead of a straight one.
+    pub text_path: Option<TextPath>,
+    /// How far the text has moved along that line, 1 for its whole length.
+    pub along: Track,
     pub gradient: Option<Gradient>,
     pub mask: Option<Mask>,
     /// A mask of any shape, besides `mask`.
@@ -229,6 +233,8 @@ impl Default for Layer {
             fade_out: 0.0,
             style: Style::default(),
             text_style: TextStyle::default(),
+            text_path: None,
+            along: Track::fixed(0.0),
             gradient: None,
             mask: None,
             outline: None,
@@ -334,6 +340,64 @@ impl Default for TextStyle {
             reveal: Reveal::None,
             reveal_seconds: 1.5,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathShape {
+    #[default]
+    Arc,
+    Circle,
+    Wave,
+    /// Through points of your own.
+    Drawn,
+}
+
+impl PathShape {
+    pub const ALL: [PathShape; 4] = [Self::Arc, Self::Circle, Self::Wave, Self::Drawn];
+}
+
+/// A line that a text runs along. The property `along` moves the text on it, 1 by the whole length of the line,
+/// which is once around a circle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TextPath {
+    pub shape: PathShape,
+    /// For an arc: how many degrees of a circle the text takes, -360 to 360. Below 0 it bends the other way.
+    pub bend: f32,
+    /// Width of a circle or height of a wave, in pixels, 1 to 8000.
+    pub size: f32,
+    /// How many waves, 0.25 to 20.
+    pub waves: f32,
+    /// For a drawn line: 2 to 200 points as [x, y] in pixels from the middle of the layer.
+    pub points: Vec<[f32; 2]>,
+    /// On the other side of the line: inside a circle, or upside down.
+    pub flip: bool,
+}
+
+impl Default for TextPath {
+    fn default() -> Self {
+        Self { shape: PathShape::Arc, bend: 120.0, size: 400.0, waves: 1.5, points: Vec::new(), flip: false }
+    }
+}
+
+impl TextPath {
+    pub fn check(&self) -> Result<(), String> {
+        let fine = (-360.0..=360.0).contains(&self.bend)
+            && (1.0..=8000.0).contains(&self.size)
+            && (0.25..=20.0).contains(&self.waves);
+        if !fine {
+            return Err(
+                "a line for text bends -360 to 360 degrees, is 1 to 8000 pixels large and has 0.25 to 20 waves".into(),
+            );
+        }
+        let count = self.points.len();
+        let near = self.points.iter().flatten().all(|v| (-20_000.0..=20_000.0).contains(v));
+        if (self.shape == PathShape::Drawn && count < 2) || count > crate::outline::MOST || !near {
+            return Err("a drawn line has 2 to 200 points, in pixels".into());
+        }
+        Ok(())
     }
 }
 
@@ -648,6 +712,7 @@ impl Layer {
             Prop::Z => &self.z,
             Prop::TiltX => &self.tilt_x,
             Prop::TiltY => &self.tilt_y,
+            Prop::Along => &self.along,
         }
     }
     pub fn track_mut(&mut self, p: Prop) -> &mut Track {
@@ -661,6 +726,7 @@ impl Layer {
             Prop::Z => &mut self.z,
             Prop::TiltX => &mut self.tilt_x,
             Prop::TiltY => &mut self.tilt_y,
+            Prop::Along => &mut self.along,
         }
     }
 }
@@ -1063,11 +1129,23 @@ pub enum Prop {
     TiltX,
     /// Degrees. Above 0 the right side turns away.
     TiltY,
+    /// How far a text has moved along its line, 1 for the whole length or once around a circle.
+    Along,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 9] =
-        [Prop::X, Prop::Y, Prop::Scale, Prop::Rotation, Prop::Opacity, Prop::Volume, Prop::Z, Prop::TiltX, Prop::TiltY];
+    pub const ALL: [Prop; 10] = [
+        Prop::X,
+        Prop::Y,
+        Prop::Scale,
+        Prop::Rotation,
+        Prop::Opacity,
+        Prop::Volume,
+        Prop::Z,
+        Prop::TiltX,
+        Prop::TiltY,
+        Prop::Along,
+    ];
     /// Those that only matter with depth.
     pub const DEPTH: [Prop; 3] = [Prop::Z, Prop::TiltX, Prop::TiltY];
 }

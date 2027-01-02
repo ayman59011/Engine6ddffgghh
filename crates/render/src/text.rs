@@ -69,8 +69,7 @@ impl Text {
         }
         buffer.shape_until_scroll(&mut self.fonts, false);
         let height = buffer.layout_runs().count().max(1) as f32 * line;
-        // Tight lines need more room at the top and bottom, where letters leave their line.
-        let pad = (size * (0.25 + (1.7 - st.line_height).max(0.0) / 2.0)).ceil();
+        let pad = edge(size, st);
         self.words = words_of(&buffer, pad);
         let mut pixmap = Pixmap::new((width + pad * 2.0) as u32, (height + pad * 2.0) as u32)?;
         let (pw, ph) = (pixmap.width() as i32, pixmap.height() as i32);
@@ -100,6 +99,12 @@ impl Text {
         }
         Some(pixmap)
     }
+}
+
+/// Empty pixels around the letters in the picture of a text. Tight lines need more room at the top and bottom,
+/// where letters leave their line.
+pub fn edge(size: f32, st: &TextStyle) -> f32 {
+    (size * (0.25 + (1.7 - st.line_height).max(0.0) / 2.0)).ceil()
 }
 
 /// A word and where it is in the picture of its text, in pixels: its left and right ends and its line.

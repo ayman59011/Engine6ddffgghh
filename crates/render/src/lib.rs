@@ -1,6 +1,7 @@
 //! Turns a project into pixels: one frame for the preview, all of them for export.
 pub mod audio;
 pub mod beats;
+mod bend;
 mod blend;
 pub mod compose;
 pub mod cutout;
@@ -96,6 +97,9 @@ struct Key {
     effects: Vec<Effect>,
     style: Style,
     text_style: TextStyle,
+    text_path: Option<TextPath>,
+    /// How far the text has moved along its line.
+    along: f32,
     gradient: Option<Gradient>,
     /// Picture pixels for each pixel of the layer: less than 1 when a small copy is enough.
     density: f32,
@@ -118,6 +122,8 @@ impl Key {
             && self.cutout == o.cutout
             && self.skin == o.skin
             && self.text_style == o.text_style
+            && self.text_path == o.text_path
+            && self.along == o.along
             && self.gradient == o.gradient
     }
 }
@@ -298,6 +304,8 @@ impl Renderer {
             effects: layer.effects.clone(),
             style: layer.style.clone(),
             text_style: layer.text_style.clone(),
+            text_path: layer.text_path.clone(),
+            along: if layer.text_path.is_some() { layer.along.at(t) } else { 0.0 },
             gradient: layer.gradient.clone(),
             density: 1.0,
             frame: 0,
@@ -454,11 +462,15 @@ impl Renderer {
             Content::Drawing { width, height, strokes } => shapes::drawing(*width, *height, strokes),
             Content::Text { text, size, color, font } => {
                 let st = &layer.text_style;
+                // Drawn twice as large before it is bent, so that it stays sharp.
+                let fine = if layer.text_path.is_some() && *size < 300.0 { 2.0 } else { 1.0 };
+                let size = &(*size * fine);
                 let mut pix = self.text.draw(text, *size, color, font, st, key.shown);
+                let lines = self.text.words.first().zip(self.text.words.last()).map(|(a, b)| (a.line + b.line) / 2.0);
                 if let (Some(pix), Some(g)) = (&mut pix, &layer.gradient) {
                     style::gradient(pix, g);
                 }
-                match pix {
+                let pix = match pix {
                     Some(words) if !st.background.is_empty() => {
                         let (w, h) = (words.width() as f32, words.height() as f32);
                         let mut board =
@@ -469,6 +481,15 @@ impl Renderer {
                         board
                     }
                     other => other,
+                };
+                match (&layer.text_path, pix) {
+                    (Some(path), Some(pix)) => {
+                        let line = lines.unwrap_or(pix.height() as f32 / 2.0);
+                        let edge = text::edge(*size, st);
+                        let straight = bend::Straight { picture: &pix, fine, edge, line };
+                        bend::bend(&straight, path, st.align, *size / fine, key.along)
+                    }
+                    (_, pix) => pix,
                 }
             }
             Content::Chart(c) => figures::chart(&mut self.text, c, key.shown as f32 / 10_000.0),

@@ -383,6 +383,15 @@ pub fn ease(e: Ease) -> &'static str {
 
 pub const EASES: [Ease; 6] = [Ease::EaseInOut, Ease::EaseOut, Ease::EaseIn, Ease::Linear, Ease::Back, Ease::Hold];
 
+pub fn path(s: PathShape) -> &'static str {
+    match s {
+        PathShape::Arc => t("قوس", "Arc"),
+        PathShape::Circle => t("دائرة", "Circle"),
+        PathShape::Wave => t("موجة", "Wave"),
+        PathShape::Drawn => t("أرسمه بيدي", "Drawn by hand"),
+    }
+}
+
 pub fn blend(b: Blend) -> &'static str {
     match b {
         Blend::Normal => t("عادي", "Normal"),

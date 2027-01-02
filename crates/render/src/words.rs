@@ -43,7 +43,7 @@ impl Renderer {
         for l in p.layers.iter().filter(|l| l.active(t)) {
             let Content::Text { text, size, color, font } = &l.content else { continue };
             let blurred = l.effects.iter().any(|e| matches!(e, Effect::Blur { .. } | Effect::Pixelate { .. }));
-            if p.in_space(l) || l.flip_x || l.flip_y || blurred {
+            if l.text_path.is_some() || p.in_space(l) || l.flip_x || l.flip_y || blurred {
                 continue;
             }
             let Some(pix) = self.text.draw(text, *size, color, font, &l.text_style, usize::MAX) else { continue };

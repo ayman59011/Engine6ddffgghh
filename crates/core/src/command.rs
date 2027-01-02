@@ -203,6 +203,12 @@ pub enum Command {
         id: u64,
         text_style: TextStyle,
     },
+    /// Lets a text run along an arc, circle, wave or a line of your own, with its letters joined as they should be.
+    /// Null makes it straight again. Keyframes of `along` move it.
+    SetTextPath {
+        id: u64,
+        path: Option<TextPath>,
+    },
     /// Leave `gradient` out to remove it.
     SetGradient {
         id: u64,
@@ -946,6 +952,14 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
                 return Err("line height is 0.8 to 4 and a reveal lasts 0.05 to 60 seconds".into());
             }
             p.layers[i].text_style = text_style;
+        }
+        Command::SetTextPath { id, path } => {
+            let i = index_of(p, id)?;
+            if !matches!(p.layers[i].content, Content::Text { .. }) {
+                return Err("only a text can run along a line".into());
+            }
+            path.as_ref().map_or(Ok(()), TextPath::check)?;
+            p.layers[i].text_path = path;
         }
         Command::SetGradient { id, gradient } => {
             let i = index_of(p, id)?;

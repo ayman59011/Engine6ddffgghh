@@ -257,6 +257,7 @@ fn repeats(c: &Command) -> Option<String> {
         | Command::SetStyle { id, .. }
         | Command::SetTextStyle { id, .. }
         | Command::SetGradient { id, .. }
+        | Command::SetTextPath { id, path: Some(_) }
         | Command::SetMotion { id, .. }
         | Command::SetPace { id, .. }
         | Command::SetSound { id, .. }
@@ -1084,6 +1085,7 @@ impl App {
         // Depth too, once it is used.
         let used = |p: &Prop| !sound && *l.track(*p) != Track::fixed(0.0);
         props.extend(Prop::DEPTH.into_iter().filter(used));
+        props.extend(l.text_path.as_ref().map(|_| Prop::Along));
         let key = |p: &Prop| {
             let track = l.track(*p);
             let ease = track.keys.iter().rev().find(|k| k.t <= t).map_or(Ease::default(), |k| k.ease);

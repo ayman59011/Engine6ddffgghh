@@ -114,6 +114,20 @@ pub fn line(points: &[[f32; 2]], smooth: bool) -> Vec<[f32; 2]> {
     out
 }
 
+/// The curve through the points from the first to the last, `STEPS` places for each piece.
+pub fn open_line(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let n = points.len();
+    if n < 2 {
+        return points.to_vec();
+    }
+    // A point beyond each end shapes it.
+    let beyond = |a: [f32; 2], b: [f32; 2]| [a[0] * 2.0 - b[0], a[1] * 2.0 - b[1]];
+    let mut all = vec![beyond(points[0], points[1])];
+    all.extend(points);
+    all.push(beyond(points[n - 1], points[n - 2]));
+    line(&all, true)[STEPS..=n * STEPS].to_vec()
+}
+
 /// The points that matter of a line drawn by hand, closed or not: what is left out is nearer than `far` to the rest.
 pub fn simplify(points: &[[f32; 2]], far: f32) -> Vec<[f32; 2]> {
     let (Some(first), Some(last)) = (points.first(), points.last()) else { return Vec::new() };

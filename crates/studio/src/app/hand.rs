@@ -26,6 +26,8 @@ pub enum Tool {
     /// A brush over something to remove, or a line around it.
     Sweep,
     Around,
+    /// A line for a text to run along, and then its points.
+    Route,
 }
 
 pub struct State {
@@ -108,6 +110,16 @@ impl Lay {
             egui::Vec2::from(self.plane.to_layer(on.into()).unwrap_or([1e5, 1e5])) / self.size + vec2(0.5, 0.5);
         let c = self.crop;
         [c.left + inside.x * (1.0 - c.left - c.right), c.top + inside.y * (1.0 - c.top - c.bottom)]
+    }
+
+    /// A place in the layer's own pixels from its middle, on screen and back.
+    fn from_middle(self, at: [f32; 2]) -> Pos2 {
+        let on = self.plane.to_canvas(at).unwrap_or([-1e5, -1e5]);
+        self.corner + egui::Vec2::from(on) * self.fit
+    }
+
+    fn to_middle(self, p: Pos2) -> [f32; 2] {
+        self.plane.to_layer(((p - self.corner) / self.fit).into()).unwrap_or([0.0, 0.0])
     }
 
     /// How wide the whole picture is on screen, as large as it is there.
@@ -226,6 +238,7 @@ impl App {
             Tool::Target => self.mark(ui, painter, r, lay),
             Tool::Sweep | Tool::Around => self.mark_gone(ui, painter, r, &l, lay, at.1),
             Tool::Edit => return self.move_points(ui, painter, r, &l, lay),
+            Tool::Route => return self.route(ui, painter, r, &l, lay),
         }
         true
     }
@@ -738,8 +751,123 @@ impl App {
         true
     }
 
+    /// Draws the line that a text runs along, then changes its points. False when the pointer is used for
+    /// something else.
+    fn route(&mut self, ui: &Ui, painter: &egui::Painter, r: &egui::Response, l: &Layer, lay: Lay) -> bool {
+        let Some(path) = l.text_path.clone().filter(|p| p.shape == PathShape::Drawn) else {
+            if let Some(line) = self.trace(ui, r, lay) {
+                let screen: Vec<[f32; 2]> = line.iter().map(|p| lay.to_screen(*p).into()).collect();
+                let few = [4.0, 8.0, 14.0].map(|far| outline::simplify(&screen, far));
+                let mut few = few.iter().find(|f| f.len() <= 14).unwrap_or(&few[2]).clone();
+                few.truncate(outline::MOST);
+                let long = few.windows(2).map(|w| Pos2::from(w[0]).distance(w[1].into())).sum::<f32>() > 20.0;
+                if !long {
+                    self.note(t("اسحب خطًا أطول ليمشي عليه النص", "Drag a longer line for the text to run along"));
+                    return true;
+                }
+                let points = few.into_iter().map(|p| lay.to_middle(p.into())).collect();
+                let path = TextPath { shape: PathShape::Drawn, points, flip: false, ..TextPath::default() };
+                self.change(Command::SetTextPath { id: l.id, path: Some(path) });
+                return true;
+            }
+            let line: Vec<Pos2> = self.hand.points.iter().map(|p| lay.to_screen(*p)).collect();
+            painter.add(Shape::line(line.clone(), Stroke::new(4.0, Color32::from_black_alpha(120))));
+            painter.add(Shape::line(line, Stroke::new(2.0, KEY)));
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            advice(painter, t("اضغط واسحب لترسم المسار", "Press and drag to draw the line"));
+            return true;
+        };
+        let now = &path.points;
+        let dots: Vec<Pos2> = now.iter().map(|p| lay.from_middle(*p)).collect();
+        // As the text does, in a curve from the first point to the last.
+        let line: Vec<Pos2> = outline::open_line(now).into_iter().map(|p| lay.from_middle(p)).collect();
+        let point_at = |p: Pos2| (0..dots.len()).rev().find(|i| dots[*i].distance(p) < 11.0);
+        // The last piece only closes the line.
+        let edge_at = |p: Pos2| {
+            let pieces = (0..line.len() - 1).filter_map(|i| nearest(p, &line[i..i + 2]).map(|e| (i, e.1, e.2)));
+            pieces.min_by(|a, b| a.2.total_cmp(&b.2)).filter(|e| e.2 < 9.0)
+        };
+        let mut set = None;
+        let started = r.drag_started_by(egui::PointerButton::Primary);
+        let pressed = ui.input(|i| i.pointer.press_origin());
+        if let Some(p) = pressed.filter(|_| started) {
+            self.playing = false;
+            let point = point_at(p);
+            if point.is_none() && edge_at(p).is_none() {
+                self.take(Tool::None);
+                return false;
+            }
+            self.hand.picked = point;
+            self.hand.held = Some(Held { point, from: lay.to_middle(p), points: now.clone() });
+        }
+        if let Some(p) = r.interact_pointer_pos().filter(|_| r.clicked() || r.double_clicked()) {
+            match (point_at(p), edge_at(p)) {
+                (Some(i), _) if r.double_clicked() => self.remove_point(i),
+                (Some(i), _) => self.hand.picked = Some(i),
+                (None, Some((i, ..))) if now.len() < outline::MOST => {
+                    let mut points = now.clone();
+                    points.insert(i / outline::STEPS + 1, lay.to_middle(p));
+                    self.hand.picked = Some(i / outline::STEPS + 1);
+                    set = Some(points);
+                }
+                _ => {
+                    self.take(Tool::None);
+                    return false;
+                }
+            }
+        }
+        if !r.dragged() {
+            self.hand.held = None;
+        }
+        if let (Some(held), Some(p)) = (&self.hand.held, ui.input(|i| i.pointer.interact_pos())) {
+            let to = lay.to_middle(p);
+            let mut points = held.points.clone();
+            for (i, q) in points.iter_mut().enumerate() {
+                if held.point.is_none_or(|one| one == i) {
+                    *q = [q[0] + to[0] - held.from[0], q[1] + to[1] - held.from[1]].map(|v| v.clamp(-2e4, 2e4));
+                }
+            }
+            set = Some(points);
+        }
+        if let Some(points) = set.filter(|p| p != now) {
+            self.change(Command::SetTextPath { id: l.id, path: Some(TextPath { points, ..path.clone() }) });
+        }
+        painter.add(Shape::line(line.clone(), Stroke::new(3.5, Color32::from_black_alpha(120))));
+        painter.add(Shape::line(line.clone(), Stroke::new(1.5, KEY)));
+        let hover = r.hover_pos().or(r.interact_pointer_pos());
+        let over = hover.and_then(point_at);
+        for (i, q) in dots.iter().enumerate() {
+            dot(painter, *q, over == Some(i) || self.hand.picked == Some(i));
+        }
+        if let Some(p) = hover {
+            ui.ctx().set_cursor_icon(match (over, edge_at(p)) {
+                (Some(_), _) => CursorIcon::Grab,
+                (_, Some(_)) => CursorIcon::Copy,
+                _ => CursorIcon::Default,
+            });
+        }
+        advice(
+            painter,
+            t(
+                "اسحب النقاط. انقر الخط لإضافة نقطة، ومرتين على نقطة لحذفها",
+                "Drag the points. Click the line to add one, double-click one to remove it",
+            ),
+        );
+        true
+    }
+
     fn remove_point(&mut self, i: usize) {
         let Some(l) = self.current() else { return };
+        if self.hand.tool == Tool::Route {
+            let (id, Some(mut path)) = (l.id, l.text_path.clone()) else { return };
+            self.hand.picked = None;
+            if path.points.len() <= 2 || i >= path.points.len() {
+                return self.note(t("المسار يحتاج نقطتين على الأقل", "A line needs at least two points"));
+            }
+            path.points.remove(i);
+            self.change(Command::SetTextPath { id, path: Some(path) });
+            return;
+        }
         let (id, Some(mut outline)) = (l.id, l.outline.clone()) else { return };
         self.hand.picked = None;
         if outline.points.len() <= 3 || i >= outline.points.len() {

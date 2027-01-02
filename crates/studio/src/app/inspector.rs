@@ -649,7 +649,100 @@ impl App {
         self.add_fonts(&new_fonts);
         if matches!(l.content, Content::Text { .. }) {
             self.text_style(ui, l);
+            self.text_path(ui, l);
         }
+    }
+
+    /// A line for the text to run along.
+    fn text_path(&mut self, ui: &mut Ui, l: &Layer) {
+        use super::hand::Tool;
+        section(ui, t("نص على مسار", "Text on a path"), l.text_path.is_some(), |ui| {
+            let drawing = self.hand.tool == Tool::Route;
+            let side = self.project.width.min(self.project.height) as f32;
+            let before = l.text_path.as_ref().map(|p| p.shape);
+            let mut shape = if drawing { Some(PathShape::Drawn) } else { before };
+            let mut shapes = vec![(None, t("بلا، مستقيم", "None, straight").to_string())];
+            shapes.extend(PathShape::ALL.map(|s| (Some(s), catalog::path(s).to_string())));
+            let mut path = l.text_path.clone().unwrap_or(TextPath { size: side * 0.5, ..TextPath::default() });
+            if choose(ui, t("المسار", "Path"), &mut shape, &shapes) {
+                match shape {
+                    Some(PathShape::Drawn) if before != Some(PathShape::Drawn) => {
+                        // There is a line once it has been drawn, over the straight text.
+                        if before.is_some() {
+                            self.change(Command::SetTextPath { id: l.id, path: None });
+                        }
+                        self.take(Tool::Route);
+                    }
+                    Some(shape) => {
+                        self.take(Tool::None);
+                        // A wave as high as a letter or two, and a circle that fills half the picture.
+                        let letters = if let Content::Text { size, .. } = l.content { size } else { 60.0 };
+                        path.size = if shape == PathShape::Wave { letters * 1.5 } else { side * 0.5 };
+                        path.shape = shape;
+                        self.change(Command::SetTextPath { id: l.id, path: Some(path) });
+                    }
+                    None => {
+                        self.take(Tool::None);
+                        self.change(Command::SetTextPath { id: l.id, path: None });
+                    }
+                }
+                return;
+            }
+            if l.text_path.is_none() {
+                if drawing {
+                    hint(ui, t("اضغط واسحب على الصورة لترسم المسار", "Press and drag on the picture to draw the line"));
+                } else {
+                    hint(
+                        ui,
+                        t(
+                            "ينحني النص كله وتبقى الحروف العربية متصلة",
+                            "The whole text bends and joined letters stay joined",
+                        ),
+                    );
+                }
+                return;
+            }
+            let mut changed = false;
+            match path.shape {
+                PathShape::Arc => {
+                    changed |= number(ui, t("الانحناء", "Bend"), &mut path.bend, -360.0..=360.0, 120.0, "°");
+                }
+                PathShape::Circle => {
+                    changed |= number(ui, t("العرض", "Width"), &mut path.size, 20.0..=side * 2.0, side * 0.5, "");
+                    changed |= switch(ui, t("من الداخل", "On the inside"), &mut path.flip);
+                }
+                PathShape::Wave => {
+                    changed |= number(ui, t("الارتفاع", "Height"), &mut path.size, 1.0..=side * 0.6, 90.0, "");
+                    changed |= number(ui, t("عدد الموجات", "Waves"), &mut path.waves, 0.25..=10.0, 1.5, "");
+                    changed |= switch(ui, t("اعكس الموجة", "Flip the wave"), &mut path.flip);
+                }
+                PathShape::Drawn => {
+                    let about = Tip(
+                        t("تعديل المسار", "Edit the line"),
+                        t(
+                            "تظهر نقاط المسار على الصورة لتسحبها",
+                            "Shows its points on the picture so you can drag them",
+                        ),
+                        "",
+                    );
+                    let text = if drawing {
+                        t("إنهاء التعديل", "Done")
+                    } else {
+                        t("عدّل النقاط", "Edit points")
+                    };
+                    let width = ui.available_width();
+                    if button(ui, Some(icons::POINTS), text, drawing, width, about).clicked() {
+                        self.take(if drawing { Tool::None } else { Tool::Route });
+                    }
+                    changed |= switch(ui, t("من الجهة الأخرى", "On the other side"), &mut path.flip);
+                }
+            }
+            if changed {
+                self.change(Command::SetTextPath { id: l.id, path: Some(path) });
+            }
+            self.track(ui, l, Prop::Along, t("التقدّم", "Along it"), (-100.0, 100.0, 0.0), 100.0, "%");
+            hint(ui, t("ضع مفتاحين للتقدّم ليمشي النص على المسار", "Two keyframes of it make the text run along"));
+        });
     }
 
     fn text_style(&mut self, ui: &mut Ui, l: &Layer) {
