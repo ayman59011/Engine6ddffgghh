@@ -489,6 +489,18 @@ impl Gpu {
                 BlendMode::Screen => 2,
                 BlendMode::Overlay => 3,
                 BlendMode::Plus => 4,
+                BlendMode::Darken => 5,
+                BlendMode::Lighten => 6,
+                BlendMode::ColorDodge => 7,
+                BlendMode::ColorBurn => 8,
+                BlendMode::HardLight => 9,
+                BlendMode::SoftLight => 10,
+                BlendMode::Difference => 11,
+                BlendMode::Exclusion => 12,
+                BlendMode::Hue => 13,
+                BlendMode::Saturation => 14,
+                BlendMode::Color => 15,
+                BlendMode::Luminosity => 16,
                 _ => 0,
             };
             let row = |r: usize| [l.back[r][0], l.back[r][1], l.back[r][2], 0.0];

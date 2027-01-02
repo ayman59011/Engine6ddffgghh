@@ -91,6 +91,18 @@ fn the_card_draws_what_the_processor_draws() {
         ("screen", Blend::Screen),
         ("overlay", Blend::Overlay),
         ("add", Blend::Add),
+        ("darken", Blend::Darken),
+        ("lighten", Blend::Lighten),
+        ("color dodge", Blend::ColorDodge),
+        ("color burn", Blend::ColorBurn),
+        ("hard light", Blend::HardLight),
+        ("soft light", Blend::SoftLight),
+        ("difference", Blend::Difference),
+        ("exclusion", Blend::Exclusion),
+        ("hue", Blend::Hue),
+        ("saturation", Blend::Saturation),
+        ("color", Blend::Color),
+        ("luminosity", Blend::Luminosity),
     ] {
         let mut p = empty();
         for i in 0..8 {

@@ -158,6 +158,18 @@ fn blend(key: [u8; 4]) -> Option<Blend> {
         b"scrn" => Blend::Screen,
         b"over" => Blend::Overlay,
         b"lddg" => Blend::Add,
+        b"dark" => Blend::Darken,
+        b"lite" => Blend::Lighten,
+        b"div " => Blend::ColorDodge,
+        b"idiv" => Blend::ColorBurn,
+        b"hLit" => Blend::HardLight,
+        b"sLit" => Blend::SoftLight,
+        b"diff" => Blend::Difference,
+        b"smud" => Blend::Exclusion,
+        b"hue " => Blend::Hue,
+        b"sat " => Blend::Saturation,
+        b"colr" => Blend::Color,
+        b"lum " => Blend::Luminosity,
         _ => return None,
     })
 }

@@ -390,10 +390,41 @@ pub fn blend(b: Blend) -> &'static str {
         Blend::Screen => t("تفتيح (شاشة)", "Screen"),
         Blend::Overlay => t("تراكب", "Overlay"),
         Blend::Add => t("جمع الضوء", "Add"),
+        Blend::Darken => t("الأغمق", "Darken"),
+        Blend::Lighten => t("الأفتح", "Lighten"),
+        Blend::ColorDodge => t("إحراق مضيء", "Color dodge"),
+        Blend::ColorBurn => t("إحراق داكن", "Color burn"),
+        Blend::HardLight => t("ضوء قوي", "Hard light"),
+        Blend::SoftLight => t("ضوء ناعم", "Soft light"),
+        Blend::Difference => t("الفرق", "Difference"),
+        Blend::Exclusion => t("استبعاد", "Exclusion"),
+        Blend::Hue => t("درجة اللون", "Hue"),
+        Blend::Saturation => t("التشبع", "Saturation"),
+        Blend::Color => t("اللون", "Color"),
+        Blend::Luminosity => t("الإضاءة", "Luminosity"),
     }
 }
 
-pub const BLENDS: [Blend; 5] = [Blend::Normal, Blend::Multiply, Blend::Screen, Blend::Overlay, Blend::Add];
+/// Those that darken, those that lighten, those that do both, and those that take a part of the colour.
+pub const BLENDS: [Blend; 17] = [
+    Blend::Normal,
+    Blend::Darken,
+    Blend::Multiply,
+    Blend::ColorBurn,
+    Blend::Lighten,
+    Blend::Screen,
+    Blend::ColorDodge,
+    Blend::Add,
+    Blend::Overlay,
+    Blend::SoftLight,
+    Blend::HardLight,
+    Blend::Difference,
+    Blend::Exclusion,
+    Blend::Hue,
+    Blend::Saturation,
+    Blend::Color,
+    Blend::Luminosity,
+];
 
 /// A design's name, what it is for, and the words it starts with.
 pub fn template(name: &str) -> (&'static str, &'static str) {

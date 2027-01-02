@@ -202,6 +202,63 @@ fn alone(at: vec2<f32>) -> vec4<f32> {
     );
 }
 
+fn light_of(c: vec3<f32>) -> f32 { return dot(c, vec3(0.3, 0.59, 0.11)); }
+fn least(c: vec3<f32>) -> f32 { return min(c.x, min(c.y, c.z)); }
+fn most(c: vec3<f32>) -> f32 { return max(c.x, max(c.y, c.z)); }
+
+fn with_saturation(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let low = least(c);
+    let high = most(c);
+    if high <= low { return vec3(0.0); }
+    return (c - low) * s / (high - low);
+}
+
+fn with_light(c: vec3<f32>, l: f32, whole: f32) -> vec3<f32> {
+    var v = c + (l - light_of(c));
+    let low = least(v);
+    let high = most(v);
+    if low < 0.0 { v = l + (v - l) * l / max(l - low, 1e-6); }
+    if high > whole { v = l + (v - l) * (whole - l) / max(high - l, 1e-6); }
+    return v;
+}
+
+// What two colours give where both are, each already multiplied by how much it shows.
+fn together(way: u32, s: vec4<f32>, d: vec4<f32>) -> vec3<f32> {
+    let whole = s.w * d.w;
+    let a = s.xyz * d.w;
+    let b = d.xyz * s.w;
+    switch way {
+        case 5u: { return min(a, b); }
+        case 6u: { return max(a, b); }
+        case 7u: {
+            let more = whole * min(vec3(1.0), b / max(whole - a, vec3(1e-6)));
+            return select(select(more, vec3(whole), s.xyz >= vec3(s.w)), vec3(0.0), d.xyz <= vec3(0.0));
+        }
+        case 8u: {
+            let less = whole - min(vec3(whole), (whole - b) * s.w / max(s.xyz, vec3(1e-6)));
+            return select(select(less, vec3(0.0), s.xyz <= vec3(0.0)), vec3(whole), d.xyz >= vec3(d.w));
+        }
+        case 9u: {
+            let dark = 2.0 * s.xyz * d.xyz;
+            let bright = whole - 2.0 * (d.w - d.xyz) * (s.w - s.xyz);
+            return select(bright, dark, 2.0 * s.xyz <= vec3(s.w));
+        }
+        case 10u: {
+            let m = d.xyz / max(d.w, 1e-6);
+            let twice = 2.0 * s.xyz - s.w;
+            let root = select(sqrt(m), ((16.0 * m - 12.0) * m + 4.0) * m, m <= vec3(0.25));
+            let dark = d.xyz * (s.w + twice * (1.0 - m));
+            return select(b + d.w * twice * (root - m), dark, twice <= vec3(0.0));
+        }
+        case 11u: { return abs(a - b); }
+        case 12u: { return a + b - 2.0 * s.xyz * d.xyz; }
+        case 13u: { return with_light(with_saturation(a, most(b) - least(b)), light_of(b), whole); }
+        case 14u: { return with_light(with_saturation(b, most(a) - least(a)), light_of(b), whole); }
+        case 15u: { return with_light(a, light_of(b), whole); }
+        default: { return with_light(b, light_of(a), whole); }
+    }
+}
+
 // Lays a picture on the canvas, which is in `dst`. f[0..3] are rows that lead from the canvas to the picture,
 // f[3].x is how much it shows, op.zw where on the canvas this part begins.
 @compute @workgroup_size(8, 8)
@@ -256,7 +313,11 @@ fn lay(@builtin(global_invocation_id) id: vec3<u32>) {
             v = vec4(s.xyz * (1.0 - d.w) + d.xyz * (1.0 - s.w) + both, v.w);
         }
         case 4u: { v = min(s + d, vec4(1.0)); }
-        default: {}
+        case 0u: {}
+        default: {
+            let both = clamp(together(p.op.x, s, d), vec3(0.0), vec3(1.0));
+            v = vec4(min(s.xyz * (1.0 - d.w) + d.xyz * (1.0 - s.w) + both, vec3(1.0)), v.w);
+        }
     }
     dst[i] = steps(v * 255.0);
 }

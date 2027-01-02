@@ -1,6 +1,7 @@
 //! Turns a project into pixels: one frame for the preview, all of them for export.
 pub mod audio;
 pub mod beats;
+mod blend;
 pub mod compose;
 pub mod cutout;
 mod effects;
@@ -184,6 +185,18 @@ impl Renderer {
                     Blend::Screen => BlendMode::Screen,
                     Blend::Overlay => BlendMode::Overlay,
                     Blend::Add => BlendMode::Plus,
+                    Blend::Darken => BlendMode::Darken,
+                    Blend::Lighten => BlendMode::Lighten,
+                    Blend::ColorDodge => BlendMode::ColorDodge,
+                    Blend::ColorBurn => BlendMode::ColorBurn,
+                    Blend::HardLight => BlendMode::HardLight,
+                    Blend::SoftLight => BlendMode::SoftLight,
+                    Blend::Difference => BlendMode::Difference,
+                    Blend::Exclusion => BlendMode::Exclusion,
+                    Blend::Hue => BlendMode::Hue,
+                    Blend::Saturation => BlendMode::Saturation,
+                    Blend::Color => BlendMode::Color,
+                    Blend::Luminosity => BlendMode::Luminosity,
                 },
                 quality: FilterQuality::Bilinear,
             };
@@ -213,7 +226,11 @@ impl Renderer {
         }
         self.sent.clear();
         for (source, paint, place) in &all {
-            space::draw(&mut canvas, source, paint, place);
+            if blend::by_light(paint.blend_mode) {
+                blend::apart(&mut canvas, paint, |sheet, paint| space::draw(sheet, source, paint, place));
+            } else {
+                space::draw(&mut canvas, source, paint, place);
+            }
         }
         Ok(canvas)
     }
