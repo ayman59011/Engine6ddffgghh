@@ -5,7 +5,7 @@ use tiny_skia::{Pixmap, PremultipliedColorU8};
 
 /// Arabic and Latin fonts built in, so text looks the same on every computer.
 /// System fonts can be named too.
-const BUILT_IN: [&[u8]; 5] = [
+pub const BUILT_IN: [&[u8]; 5] = [
     include_bytes!("../../../assets/Cairo.ttf"),
     include_bytes!("../../../assets/Tajawal-Regular.ttf"),
     include_bytes!("../../../assets/Amiri-Regular.ttf"),

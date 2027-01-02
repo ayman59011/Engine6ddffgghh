@@ -109,6 +109,11 @@ impl App {
         if self.sheet.is_some() && modal(ctx, "sheet", 620.0, t("البيانات", "Data"), |ui| self.sheet_page(ui)) {
             self.sheet = None;
         }
+        if self.psd.is_some()
+            && modal(ctx, "psd", 440.0, t("ملف فوتوشوب", "Photoshop file"), |ui| self.psd_page(ui))
+        {
+            self.psd = None;
+        }
         if self.sheets.is_some() {
             let head = t("إضافة ملف PDF", "Add a PDF");
             if modal(ctx, "sheets", 440.0, head, |ui| self.sheets_page(ui)) {
@@ -287,6 +292,43 @@ impl App {
                 }
             }
         });
+    }
+
+    fn psd_page(&mut self, ui: &mut Ui) {
+        let Some((file, wish)) = &mut self.psd else { return };
+        label(ui, &file.file_name().unwrap_or_default().to_string_lossy(), 14.0, TEXT);
+        ui.add_space(4.0);
+        segmented(
+            ui,
+            &mut wish.whole,
+            &[(false, t("كل طبقة وحدها", "Each layer")), (true, t("صورة واحدة", "One picture"))],
+        );
+        segmented(
+            ui,
+            &mut wish.here,
+            &[(false, t("صفحة جديدة بمقاسه", "A page of its size")), (true, t("فوق صفحتي", "Over my page"))],
+        );
+        if !wish.whole {
+            hint(
+                ui,
+                t(
+                    "تبقى الطبقات بأسمائها وأماكنها وشفافيتها. النصوص تصير صورًا، وقد لا تظهر الظلال وتعديلات الألوان",
+                    "Layers keep their names, places and opacity. Texts become pictures, and shadows and colour changes may be missing",
+                ),
+            );
+        }
+        ui.add_space(8.0);
+        let free = self.work.is_none();
+        let (width, mut go) = (ui.available_width(), false);
+        ui.add_enabled_ui(free, |ui| {
+            let about = Tip(t("افتح", "Open"), t("الملف الأصلي لا يتغير", "The file itself does not change"), "");
+            go = button(ui, Some(icons::PLUS), about.0, true, width, about).clicked();
+        });
+        if go {
+            if let Some((file, wish)) = self.psd.take() {
+                self.start_layers(file, wish, ui.ctx().clone());
+            }
+        }
     }
 
     fn sheets_page(&mut self, ui: &mut Ui) {

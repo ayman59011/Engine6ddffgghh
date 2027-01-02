@@ -55,7 +55,7 @@ impl Mark {
 /// Writes the picture without what is marked to the PNG `out`.
 pub fn picture(file: &Path, mark: &Mark, out: &Path, tell: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
     let text = |e: image::ImageError| e.to_string();
-    let mut full = image::open(file).map_err(text)?.to_rgba8();
+    let mut full = crate::media::open(file)?.to_rgba8();
     let (w, h) = (full.width() as usize, full.height() as usize);
     let marked = mark.cover(w, h)?;
     fill(full.as_chunks_mut::<4>().0, (w, h), &marked, tell)?;

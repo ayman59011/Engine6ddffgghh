@@ -1,4 +1,5 @@
 //! Pictures are decoded in Rust. Video and sound go through the ffmpeg program.
+use crate::vector;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -292,6 +293,11 @@ impl Media {
                 return Ok(pix.clone());
             }
         }
+        if vector::is_one(path) {
+            let pix = vector::draw(path, density)?;
+            self.images.insert(path.to_path_buf(), (changed, density, pix.clone()));
+            return Ok(pix);
+        }
         let (w, h) = image::image_dimensions(path).map_err(|e| e.to_string())?;
         if w as u64 * h as u64 > MAX_PIXELS * 3 {
             return Err("the picture is larger than 50 megapixels".into());
@@ -342,7 +348,7 @@ impl Media {
         backwards: bool,
     ) -> Result<Pixmap, String> {
         let Some(want) = want else {
-            let small = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_luma8();
+            let small = open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_luma8();
             let full = image::imageops::resize(&small, size.0, size.1, image::imageops::FilterType::Triangle);
             return premultiply(full.iter().flat_map(|v| [*v, *v, *v, 255]).collect(), size.0, size.1);
         };
@@ -434,7 +440,7 @@ impl Media {
 pub fn thumbnail(path: &Path, seconds: f32, height: u32) -> Result<Pixmap, String> {
     let kind = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if IMAGES.contains(&kind.as_str()) {
-        return small(&image::open(path).map_err(|e| e.to_string())?, height);
+        return small(&open(path)?, height);
     }
     let info = probe(path)?;
     if info.width == 0 {
@@ -457,6 +463,30 @@ pub fn thumbnail_of(data: &[u8], height: u32) -> Result<Pixmap, String> {
 }
 
 /// File types that the app opens.
-pub const IMAGES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+pub const IMAGES: [&str; 8] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "svgz"];
+
+/// Any picture that can be used, also an SVG.
+pub fn open(path: &Path) -> Result<image::DynamicImage, String> {
+    if !vector::is_one(path) {
+        return image::open(path).map_err(|e| e.to_string());
+    }
+    let pix = vector::draw(path, 2.0)?;
+    let (w, h) = (pix.width(), pix.height());
+    let plain = |p: &tiny_skia::PremultipliedColorU8| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    };
+    let data = pix.pixels().iter().flat_map(plain).collect();
+    let made = image::RgbaImage::from_raw(w, h, data).ok_or("no usable picture")?;
+    Ok(image::DynamicImage::ImageRgba8(made))
+}
+
+/// Width and height of a picture.
+pub fn dimensions(path: &Path) -> Result<(u32, u32), String> {
+    if vector::is_one(path) {
+        return vector::size(path);
+    }
+    image::image_dimensions(path).map_err(|e| e.to_string())
+}
 pub const VIDEOS: [&str; 6] = ["mp4", "mov", "mkv", "webm", "avi", "m4v"];
 pub const SOUNDS: [&str; 6] = ["mp3", "wav", "ogg", "m4a", "flac", "aac"];

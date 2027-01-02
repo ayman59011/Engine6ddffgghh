@@ -28,7 +28,7 @@ fn last(path: &str) -> &str {
 /// Whether the program reads files of this kind. Nothing else is taken out of a file from elsewhere.
 fn is_media(name: &str) -> bool {
     let kind = facts::extension(Path::new(name));
-    [media::IMAGES, media::VIDEOS, media::SOUNDS].iter().any(|k| k.contains(&kind.as_str())) || kind == lut::KIND
+    [&media::IMAGES[..], &media::VIDEOS, &media::SOUNDS].iter().any(|k| k.contains(&kind.as_str())) || kind == lut::KIND
 }
 
 /// A name that is safe in any folder on any system: no folders in it, and none that Windows keeps to itself.

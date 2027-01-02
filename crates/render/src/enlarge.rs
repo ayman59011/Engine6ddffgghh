@@ -232,11 +232,11 @@ fn enlarge(
 /// Writes the enlarged picture to the PNG `out`.
 pub fn picture(file: &Path, way: Way, out: &Path, tell: &mut dyn FnMut(f32) -> bool) -> Result<(), String> {
     let text = |e: image::ImageError| e.to_string();
-    let (w, h) = image::image_dimensions(file).map_err(text)?;
+    let (w, h) = crate::media::dimensions(file)?;
     if !fits(w, h, way.by, false) {
         return Err("the picture is too large to enlarge".into());
     }
-    let mut full = image::open(file).map_err(text)?.to_rgba8();
+    let mut full = crate::media::open(file)?.to_rgba8();
     let clear = full.pixels().any(|p| p[3] < 255);
     if clear {
         under_edges(&mut full);

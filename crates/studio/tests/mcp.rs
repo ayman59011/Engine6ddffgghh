@@ -19,6 +19,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
         names,
         [
             "add_my_template",
+            "add_psd",
             "add_sound",
             "add_sticker",
             "caption_speech",

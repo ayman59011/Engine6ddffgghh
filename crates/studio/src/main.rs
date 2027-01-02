@@ -17,6 +17,7 @@ mod fetch;
 mod files;
 mod follow;
 mod graphics;
+mod layers;
 mod mcp;
 mod news;
 mod own;

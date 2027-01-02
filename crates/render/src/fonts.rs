@@ -11,7 +11,7 @@ pub fn keep_in(folder: PathBuf) {
     let _ = FOLDER.set(folder);
 }
 
-fn files() -> Vec<PathBuf> {
+pub(crate) fn files() -> Vec<PathBuf> {
     let Some(entries) = FOLDER.get().and_then(|f| std::fs::read_dir(f).ok()) else { return Vec::new() };
     let mut all: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| is_font(p)).collect();
     all.sort();

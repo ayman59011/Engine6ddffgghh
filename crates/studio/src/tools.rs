@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{collage, current, edited, facts, files, follow, own, rhythm, shelf, speech, voice};
+use crate::{collage, current, edited, facts, files, follow, layers, own, rhythm, shelf, speech, voice};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -256,6 +256,17 @@ fn twice() -> u32 {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Psd {
+    path: String,
+    /// The finished picture as one layer, in place of every layer on its own.
+    #[serde(default)]
+    one_picture: bool,
+    /// Over what is on the open page, in place of a page of its own.
+    #[serde(default)]
+    on_open_page: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Collage {
     /// 2 to 9 picture or video layers of the open page, in the order of their places.
     ids: Vec<u64>,
@@ -350,6 +361,10 @@ pub fn list(outside: bool) -> Vec<Tool> {
         tool::<Collage>(
             "collage",
             "Lay out picture and video layers side by side so that they fill the canvas, each cropped to its place.",
+        ),
+        tool::<Psd>(
+            "add_psd",
+            "Open a Photoshop file with its layers as picture layers. Texts in it become pictures; effects may be lost.",
         ),
         tool::<Mine>(
             "add_my_template",
@@ -590,6 +605,15 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             commands.push(Command::Group { ids: a.ids, on: true });
             store.edit(commands)?;
             text(json!({ "done": true }))
+        }
+        "add_psd" => {
+            let a: Psd = read(args)?;
+            let p = store.load()?;
+            let wish = layers::Wish { whole: a.one_picture, here: a.on_open_page };
+            let file = store.dir().join(a.path);
+            let found = layers::open(&p, store.dir(), &file, wish, &mut |_| !stop.load(Ordering::Relaxed))?;
+            let (p, _) = store.edit(found.commands(&p, store.dir(), (0.0, p.duration)))?;
+            text(json!({ "page": p.page, "layers": found.count(), "only_one_picture": found.flat }))
         }
         "add_my_template" => {
             let args: Mine = read(args)?;

@@ -16,6 +16,8 @@ rten-tensor = "0.28"
 unicode-normalization = "0.1"
 unicode-bidi = "0.3"
 qrcodegen = "1.8"
+resvg = "0.51"
+flate2 = "1"
 pdf-writer = "0.16.0"
 hayro = "0.10"
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"] }

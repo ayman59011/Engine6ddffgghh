@@ -17,7 +17,7 @@ pub fn extension(path: &Path) -> String {
 pub fn read(path: &Path) -> Result<Facts, String> {
     let kind = extension(path);
     if media::IMAGES.contains(&kind.as_str()) {
-        let (width, height) = image::image_dimensions(path).map_err(|e| e.to_string())?;
+        let (width, height) = media::dimensions(path)?;
         return Ok(Facts { width, height, seconds: 0.0 });
     }
     let info = media::probe(path)?;

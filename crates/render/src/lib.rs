@@ -11,6 +11,7 @@ mod fill;
 mod film;
 pub mod fonts;
 pub mod gpu;
+pub mod layered;
 pub mod lut;
 pub mod media;
 mod numbers;
@@ -27,6 +28,7 @@ mod stretch;
 mod style;
 mod text;
 pub mod track;
+pub mod vector;
 pub mod voice;
 mod words;
 
@@ -275,6 +277,12 @@ impl Renderer {
                 let needed = zoom * largest_scale(layer) * p.nearest(layer);
                 while key.density > 0.1 && key.density / 2.0 >= needed {
                     key.density /= 2.0;
+                }
+                if matches!(&layer.content, Content::Image { path } if vector::is_one(Path::new(path))) {
+                    // Drawn as finely as it is seen.
+                    while key.density < 4.0 && key.density < needed {
+                        key.density *= 2.0;
+                    }
                 }
                 key.modified = std::fs::metadata(resolve(&self.base, path)).and_then(|m| m.modified()).ok();
                 if let Some(at) = layer.source_time(t) {

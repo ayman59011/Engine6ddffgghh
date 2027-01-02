@@ -5,7 +5,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{icons, lock, App, Kind};
 use crate::edited::{self, Kind as Edit};
-use crate::{bring, follow, own, shelf, voice};
+use crate::{bring, follow, layers, own, shelf, voice};
 use eframe::egui::{self, vec2, Rect, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,7 @@ enum Done {
     Said(voice::Spoken, f32, bool),
     /// Pages of a PDF.
     Pages(bring::Brought),
+    Layers(layers::Brought),
     /// A template of the user was kept.
     Kept,
     Own(own::Ready),
@@ -66,6 +67,11 @@ impl App {
     pub(super) fn start_bringing(&mut self, file: PathBuf, pages: std::ops::Range<usize>, ctx: egui::Context) {
         let name = t("يجهّز صفحات PDF", "Reading the PDF");
         self.work_on(0, name, ctx, move |p, base, tell| bring::pages(p, base, &file, pages, tell).map(Done::Pages));
+    }
+
+    pub(super) fn start_layers(&mut self, file: PathBuf, wish: layers::Wish, ctx: egui::Context) {
+        let name = t("يفتح طبقات الملف", "Opening the layers");
+        self.work_on(0, name, ctx, move |p, base, tell| layers::open(p, base, &file, wish, tell).map(Done::Layers));
     }
 
     pub(super) fn keep_template(&mut self, name: String, ctx: egui::Context) {
@@ -155,6 +161,27 @@ impl App {
             Ok(Done::Own(ready)) => {
                 let text = t("أُضيف القالب في صفحة جديدة", "The template was added as a new page");
                 return self.put_new_pages(text, same, |p, _| ready.commands(p));
+            }
+            Ok(Done::Layers(brought)) => {
+                let (slot, lost, count) = (self.slot(), brought.lost, brought.count());
+                let mut text = if rtl() { format!("الطبقات: {count}. ") } else { format!("Layers: {count}. ") };
+                let notes = [
+                    (
+                        brought.flat as usize,
+                        t(
+                            "لم أستطع قراءة الطبقات، ففتحته كصورة واحدة",
+                            "The layers could not be read, so it is one picture",
+                        ),
+                    ),
+                    (lost.texts, t("نصوص صارت صورًا", "texts became pictures")),
+                    (lost.styles, t("طبقات فقدت ظلالها أو توهجها", "layers lost their shadows or glows")),
+                    (lost.changes, t("طبقات لتعديل الألوان تُركت", "colour changing layers were left out")),
+                    (lost.blends, t("طبقات تغيّرت طريقة مزجها", "layers mix in another way")),
+                ];
+                for (i, (n, what)) in notes.into_iter().enumerate().filter(|(_, n)| n.0 > 0) {
+                    text += &if i == 0 { format!("{what}. ") } else { format!("{n} {what}. ") };
+                }
+                return self.put_new_pages(text.trim(), same, |p, base| brought.commands(p, base, slot));
             }
             Ok(Done::Pages(brought)) => {
                 let text = t("أُضيفت الصفحات. اكتب وارسم فوقها", "The pages were added. Write and draw over them");

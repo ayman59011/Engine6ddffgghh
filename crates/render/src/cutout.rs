@@ -121,7 +121,7 @@ fn bytes(mask: &Grey) -> Vec<u8> {
 /// Writes the people of a picture to the PNG `out`.
 pub fn picture(file: &Path, out: &Path) -> Result<(), String> {
     let text = |e: image::ImageError| e.to_string();
-    let full = image::open(file).map_err(text)?;
+    let full = crate::media::open(file)?;
     let (w, h) = result_size(full.width(), full.height());
     let mask = people(&resize(&full.to_rgb8(), w, h, FilterType::Triangle))?;
     std::fs::create_dir_all(out.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;

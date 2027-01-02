@@ -246,7 +246,7 @@ impl App {
             let kinds: Vec<&str> = if sounds {
                 media::SOUNDS.to_vec()
             } else {
-                [&media::VIDEOS[..], &media::IMAGES, &media::SOUNDS, &["pdf"]].concat()
+                [&media::VIDEOS[..], &media::IMAGES, &media::SOUNDS, &["pdf", "psd"]].concat()
             };
             let files = rfd::FileDialog::new().add_filter(t("وسائط", "Media"), &kinds).pick_files();
             self.import(files.unwrap_or_default());

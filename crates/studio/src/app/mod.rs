@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use studio_core::*;
-use studio_render::{media, sheets};
+use studio_render::{layered, media, sheets};
 
 pub fn run(path: Option<PathBuf>) -> Result<(), String> {
     // A project opened by its file goes straight to the editor.
@@ -206,6 +206,8 @@ pub struct App {
     narration: narration::State,
     /// A PDF to add, how many pages it has, and the first and last that are wanted.
     sheet: Option<figures::Sheet>,
+    /// A Photoshop file that waits for how to open it.
+    psd: Option<(PathBuf, crate::layers::Wish)>,
     sheets: Option<(PathBuf, usize, usize, usize)>,
     /// A newer version of the app, once it is known.
     news: Arc<Mutex<Option<crate::news::News>>>,
@@ -328,6 +330,7 @@ impl App {
             speech: speech::State::default(),
             narration: narration::State::default(),
             sheet: None,
+            psd: None,
             sheets: None,
             news: Arc::default(),
             speed: Arc::new(Mutex::new((graphics::known(), false))),
@@ -761,9 +764,12 @@ impl App {
                 Err(e) => self.fail(e),
             }
         }
+        if let Some(i) = paths.iter().position(|p| facts::extension(p) == layered::KIND) {
+            self.psd = Some((paths.remove(i), crate::layers::Wish { whole: false, here: false }));
+        }
         let known = |p: &PathBuf| {
             let kind = facts::extension(p);
-            [media::IMAGES, media::VIDEOS, media::SOUNDS].iter().any(|k| k.contains(&kind.as_str()))
+            [&media::IMAGES[..], &media::VIDEOS, &media::SOUNDS].iter().any(|k| k.contains(&kind.as_str()))
         };
         let (good, bad): (Vec<_>, Vec<_>) = paths.into_iter().partition(known);
         if !bad.is_empty() {
