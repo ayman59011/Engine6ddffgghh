@@ -94,3 +94,27 @@ impl Renderer {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_where_they_are_drawn() {
+        let mut p = Project { width: 1000, height: 1000, background: "#ffffff".into(), ..Project::default() };
+        let words = |t: &str| Content::Text { text: t.into(), size: 50.0, color: "#112233".into(), font: "".into() };
+        for (t, y) in [("Hello wide world", 300.0), ("مرحبا بكم", 700.0)] {
+            let layer = LayerSpec { content: words(t), y: Some(y), ..Default::default() };
+            apply(&mut p, Command::AddLayer { layer }).unwrap();
+        }
+        let all = Renderer::new(".").readable(&p, 0.0).unwrap();
+        let word = |t: &str| all.iter().find(|w| w.text == t).unwrap();
+        let (hello, world) = (word("Hello"), word("world"));
+        assert!((hello.start[0] - 300.0).abs() < 40.0 && (hello.start[1] - 320.0).abs() < 25.0, "{hello:?}");
+        assert!(hello.along[0] > 80.0 && hello.along[1] == 0.0 && world.start[0] > 550.0 && world.last);
+        // Arabic begins on the right and goes to the left.
+        let (first, second) = (word("مرحبا"), word("بكم"));
+        assert!(first.start[0] > 550.0 && first.along[0] < -50.0, "{first:?}");
+        assert!(second.start[0] < first.start[0] + first.along[0], "{second:?}");
+    }
+}

@@ -121,13 +121,16 @@ fn words_of_a_pdf_can_be_copied_unless_they_are_hidden() {
         // Each word is where it is drawn.
         let run = Run::new("pdftotext").arg("-bbox").arg(&file).arg("-").output().unwrap();
         let boxes = String::from_utf8(run.stdout).unwrap();
-        let line = boxes.lines().find(|l| l.contains(">Hello<")).unwrap();
-        let side = |name: &str| -> f32 {
-            let from = line.find(name).unwrap() + name.len() + 2;
-            line[from..].split('"').next().unwrap().parse().unwrap()
-        };
-        // 144 pixels are an inch of 72 points. The line begins about 200 pixels left of the middle.
-        assert!((side("xMin") * 2.0 - 300.0).abs() < 40.0 && (side("yMin") * 2.0 - 320.0).abs() < 30.0, "{line}");
+        // Not every pdftotext can tell places; words.rs tests them as well.
+        if boxes.contains("<word") {
+            let line = boxes.lines().find(|l| l.contains(">Hello<")).unwrap();
+            let side = |name: &str| -> f32 {
+                let from = line.find(name).unwrap() + name.len() + 2;
+                line[from..].split('"').next().unwrap().parse().unwrap()
+            };
+            // 144 pixels are an inch of 72 points. The line begins about 200 pixels left of the middle.
+            assert!((side("xMin") * 2.0 - 300.0).abs() < 40.0 && (side("yMin") * 2.0 - 320.0).abs() < 30.0, "{line}");
+        }
     }
     if std::env::var_os("KEEP").is_none() {
         let _ = std::fs::remove_dir_all(d);
