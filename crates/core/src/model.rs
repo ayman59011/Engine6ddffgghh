@@ -422,11 +422,22 @@ pub struct Mask {
     /// Soft edge in pixels.
     pub feather: f32,
     pub invert: bool,
+    /// Radius in pixels of a rectangle's corners.
+    pub radius: f32,
 }
 
 impl Default for Mask {
     fn default() -> Self {
-        Self { shape: MaskShape::Rect, x: 0.5, y: 0.5, width: 0.8, height: 0.8, feather: 0.0, invert: false }
+        Self {
+            shape: MaskShape::Rect,
+            x: 0.5,
+            y: 0.5,
+            width: 0.8,
+            height: 0.8,
+            feather: 0.0,
+            invert: false,
+            radius: 0.0,
+        }
     }
 }
 
@@ -544,6 +555,7 @@ impl Layer {
         };
         if let Some(m) = &mut self.mask {
             m.feather *= k;
+            m.radius *= k;
         }
         if let Some(o) = &mut self.outline {
             o.feather = (o.feather * k).min(500.0);

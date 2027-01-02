@@ -164,10 +164,15 @@ pub fn mask(pix: &mut Pixmap, m: &Mask) {
     let (cx, cy) = (m.x * w, m.y * h);
     let (rx, ry) = ((m.width * w / 2.0).max(0.01), (m.height * h / 2.0).max(0.01));
     let soft = m.feather.max(1.0);
+    let r = m.radius.clamp(0.0, rx.min(ry));
     shade(pix, |x, y| {
         let (dx, dy) = ((x - cx).abs(), (y - cy).abs());
         // Distance inside the edge, in pixels.
         let inside = match m.shape {
+            MaskShape::Rect if r > 0.0 => {
+                let (x, y) = (dx - rx + r, dy - ry + r);
+                r - x.max(0.0).hypot(y.max(0.0)) - x.max(y).min(0.0)
+            }
             MaskShape::Rect => (rx - dx).min(ry - dy),
             MaskShape::Ellipse => (1.0 - ((dx / rx).powi(2) + (dy / ry).powi(2)).sqrt()) * rx.min(ry),
         };

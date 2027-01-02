@@ -1296,6 +1296,9 @@ impl App {
                     }
                 }
                 changed |= number(ui, t("نعومة الحافة", "Soft edge"), &mut m.feather, 0.0..=200.0, 0.0, "");
+                if m.shape == MaskShape::Rect {
+                    changed |= number(ui, t("استدارة الزوايا", "Corners"), &mut m.radius, 0.0..=500.0, 0.0, "");
+                }
                 changed |= switch(ui, t("اعكس القناع", "Invert"), &mut m.invert);
             }
             if changed {

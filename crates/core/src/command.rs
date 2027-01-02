@@ -809,9 +809,9 @@ pub fn apply(p: &mut Project, command: Command) -> Result<Option<u64>, String> {
         Command::SetMask { id, mask } => {
             let i = index_of(p, id)?;
             if let Some(m) = mask {
-                let all = [m.x, m.y, m.width, m.height, m.feather];
-                if !all.iter().all(|v| v.is_finite()) || m.width < 0.0 || m.height < 0.0 || m.feather < 0.0 {
-                    return Err("mask values must be numbers, sizes and feather not negative".into());
+                let all = [m.x, m.y, m.width, m.height, m.feather, m.radius];
+                if !all.iter().all(|v| v.is_finite()) || all[2..].iter().any(|v| *v < 0.0) {
+                    return Err("mask values must be numbers, and sizes not negative".into());
                 }
             }
             p.layers[i].mask = mask;

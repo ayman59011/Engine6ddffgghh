@@ -1,5 +1,5 @@
 //! What an AI may do with a project. The chat in the window and the MCP server share these tools.
-use crate::{current, edited, facts, files, follow, own, rhythm, shelf, speech, voice};
+use crate::{collage, current, edited, facts, files, follow, own, rhythm, shelf, speech, voice};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -256,6 +256,25 @@ fn twice() -> u32 {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Collage {
+    /// 2 to 9 picture or video layers of the open page, in the order of their places.
+    ids: Vec<u64>,
+    /// Which of the arrangements for so many, from 0. Each count has 3 or 4.
+    #[serde(default)]
+    layout: usize,
+    /// Between them, as a part of the canvas's shorter side, 0 to 0.1.
+    #[serde(default = "thin")]
+    gap: f32,
+    /// Radius of their corners, as a part of the canvas's shorter side, 0 to 0.5.
+    #[serde(default)]
+    corners: f32,
+}
+
+fn thin() -> f32 {
+    0.015
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct Mine {
     /// A name from `my_templates` in get_project.
     name: String,
@@ -328,6 +347,10 @@ pub fn list(outside: bool) -> Vec<Tool> {
              music the app generates, and recorded songs listed as CC0, which are downloaded from huggingface.co.",
         ),
         tool::<AddSticker>("add_sticker", "Add a ready sticker picture. Without a name it lists them all."),
+        tool::<Collage>(
+            "collage",
+            "Lay out picture and video layers side by side so that they fill the canvas, each cropped to its place.",
+        ),
         tool::<Mine>(
             "add_my_template",
             "Add a template that the user kept, as new pages after the open one. An empty project takes it in place.",
@@ -560,6 +583,13 @@ pub fn run(store: &Store, name: &str, args: Value, stop: &AtomicBool) -> Answer 
             }
             let (_, created) = store.edit(vec![command])?;
             text(json!({ "id": created.last() }))
+        }
+        "collage" => {
+            let a: Collage = read(args)?;
+            let mut commands = collage::arrange(&store.load()?, store.dir(), &a.ids, a.layout, a.gap, a.corners)?;
+            commands.push(Command::Group { ids: a.ids, on: true });
+            store.edit(commands)?;
+            text(json!({ "done": true }))
         }
         "add_my_template" => {
             let args: Mine = read(args)?;

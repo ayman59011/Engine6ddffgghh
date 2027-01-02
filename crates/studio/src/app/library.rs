@@ -30,6 +30,7 @@ pub struct State {
     /// The one that is about to be deleted.
     doomed: Option<own::Own>,
     pub(super) shelf: super::shelf::State,
+    pub(super) collage: super::collage::State,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +54,7 @@ impl Default for State {
             own: None,
             doomed: None,
             shelf: Default::default(),
+            collage: Default::default(),
         }
     }
 }
@@ -263,7 +265,15 @@ impl App {
             ),
         );
         let files: Vec<String> = self.project.media.iter().filter(|m| !is_sound(m)).cloned().collect();
-        self.files(ui, &files);
+        // Near the top while its pictures are selected.
+        let first = !self.collage_ids().is_empty();
+        for collage in [first, !first] {
+            if collage {
+                section(ui, t("كولاج", "Collage"), true, |ui| self.collage(ui));
+            } else {
+                self.files(ui, &files);
+            }
+        }
     }
 
     fn files(&mut self, ui: &mut Ui, files: &[String]) {

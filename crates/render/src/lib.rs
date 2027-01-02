@@ -342,7 +342,10 @@ impl Renderer {
             (picture.width() as f32 / key.density, picture.height() as f32 / key.density)
         };
         if let Some(mask) = layer.mask {
-            style::mask(&mut picture, &Mask { feather: mask.feather * key.density, ..mask });
+            style::mask(
+                &mut picture,
+                &Mask { feather: mask.feather * key.density, radius: mask.radius * key.density, ..mask },
+            );
         }
         let mut luts = Vec::new();
         for e in &layer.effects {

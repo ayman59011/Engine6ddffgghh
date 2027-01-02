@@ -22,6 +22,7 @@ async fn an_ai_app_can_build_preview_and_export_a_video() {
             "add_sound",
             "add_sticker",
             "caption_speech",
+            "collage",
             "cut_out_people",
             "cut_to_beat",
             "edit",

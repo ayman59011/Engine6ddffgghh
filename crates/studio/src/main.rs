@@ -7,6 +7,7 @@
 mod app;
 mod bring;
 mod chat;
+mod collage;
 mod connect;
 mod current;
 mod edited;

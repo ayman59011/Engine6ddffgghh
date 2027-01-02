@@ -328,6 +328,7 @@ pub(crate) fn build(p: &mut Project, name: &str, title: &str, more: &[String]) -
                     width: 0.84,
                     height: 0.84,
                     feather: 0.0,
+                    radius: 0.0,
                     invert: true,
                 });
                 l.motion = Some(Motion { kind: MotionKind::Swing, amount: 0.15, speed: 0.2 });

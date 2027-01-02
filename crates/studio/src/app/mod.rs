@@ -3,6 +3,7 @@ mod assistant;
 mod brand;
 mod canvas;
 mod catalog;
+mod collage;
 mod dialogs;
 mod edit;
 mod hand;
