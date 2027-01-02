@@ -1,0 +1,42 @@
+[package]
+name = "studio"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+studio-core = { path = "../core" }
+studio-render = { path = "../render" }
+eframe = { version = "0.38", features = ["glow"] }
+rfd = "0.18"
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io", "macros"] }
+tokio = { version = "1", features = ["rt", "io-std", "macros", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+tiny-skia = "0.12"
+cpal = "0.18"
+unicode-bidi = "0.3"
+cosmic-text = "0.19"
+anthropic = { version = "0.5", default-features = false, features = ["native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+sha2 = "0.11"
+whisper-rs = { version = "0.16", default-features = false }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+fs4 = "1.1.1"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tiny_http = "0.12"
+rmcp = { version = "3.17", default-features = false, features = ["client", "server", "transport-io", "transport-child-process"] }
+tokio = { version = "1", features = ["rt", "macros", "process"] }
+
+[[bin]]
+name = "motion-studio"
+path = "src/main.rs"

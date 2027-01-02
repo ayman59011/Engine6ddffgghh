@@ -1,0 +1,136 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  # A release in progress is not broken off.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            test-${{ runner.os }}-
+      - run: choco install ffmpeg -y --no-progress
+      - run: cargo test --locked
+        env:
+          CARGO_INCREMENTAL: 0
+          CARGO_PROFILE_DEV_DEBUG: 0
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            app-${{ runner.os }}-
+      - run: cargo build --release --locked
+      - name: The window opens
+        shell: pwsh
+        run: |
+          $env:MOTION_STUDIO_HOME = "$env:RUNNER_TEMP\studio"
+          $app = Start-Process target/release/motion-studio.exe -PassThru
+          Start-Sleep -Seconds 20
+          $app.Refresh()
+          Get-Content "$env:MOTION_STUDIO_HOME\error.log" -ErrorAction SilentlyContinue
+          if ($app.HasExited) { throw "the app closed with code $($app.ExitCode)" }
+          if ($app.MainWindowTitle -ne "Motion Studio") { throw "no window: '$($app.MainWindowTitle)'" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$env:RUNNER_TEMP\window.png")
+          Stop-Process -Id $app.Id
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\motion-studio.iss
+          if ($LASTEXITCODE) { throw "the installer was not built" }
+      - name: It installs, opens and leaves
+        shell: pwsh
+        run: |
+          $env:MOTION_STUDIO_HOME = "$env:RUNNER_TEMP\installed"
+          $setup = Start-Process target\installer\Motion-Studio-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($setup.ExitCode) { throw "setup ended with $($setup.ExitCode)" }
+          $folder = "$env:LOCALAPPDATA\Programs\Motion Studio"
+          $links = "$([Environment]::GetFolderPath('Programs'))\Motion Studio.lnk", "$([Environment]::GetFolderPath('Desktop'))\Motion Studio.lnk"
+          foreach ($link in $links) { if (!(Test-Path $link)) { throw "no shortcut $link" } }
+          $app = Start-Process "$folder\motion-studio.exe" -PassThru
+          Start-Sleep -Seconds 15
+          $app.Refresh()
+          if ($app.HasExited -or $app.MainWindowTitle -ne "Motion Studio") { throw "the installed app does not open" }
+          Stop-Process -Id $app.Id
+          $app.WaitForExit()
+          # A project in one file, opened by its type as a double click does.
+          $packed = "$env:RUNNER_TEMP\my trip.motion"
+          Start-Process "$folder\motion-studio.exe" "pack `"$env:MOTION_STUDIO_HOME\untitled.json`" `"$packed`"" -Wait
+          Start-Process $packed
+          Start-Sleep -Seconds 15
+          Get-Process motion-studio | Stop-Process -PassThru | Wait-Process
+          if (!(Test-Path "$env:MOTION_STUDIO_HOME\my trip\my trip.json")) { throw "the .motion file did not open" }
+          Start-Process "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait
+          Start-Sleep -Seconds 5
+          foreach ($left in $links + "$folder\motion-studio.exe") { if (Test-Path $left) { throw "$left is still there" } }
+          foreach ($left in ".motion", "MotionStudio.Project") {
+            if (Test-Path "HKCU:\Software\Classes\$left") { throw "$left is still registered" }
+          }
+          if (!(Test-Path $env:MOTION_STUDIO_HOME)) { throw "the user's folder is gone" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Motion-Studio-Setup
+          path: target/installer/Motion-Studio-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Motion-Studio-windows
+          path: target/release/motion-studio.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window.png
+  # Publishes the installer when a version that was not published yet reaches main.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Motion-Studio-Setup
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version is published already"
+            exit 0
+          fi
+          awk -v head="## $version" '$0 == head { on = 1; next } /^## / { on = 0 } on' CHANGES.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" Motion-Studio-Setup.exe --target "$GITHUB_SHA" \
+            --title "Motion Studio $version" --notes-file "$RUNNER_TEMP/notes.md"
