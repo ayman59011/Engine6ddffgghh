@@ -64,7 +64,7 @@ fn each_part_of_the_sound_moves_what_follows_it() {
     let (mut p, music, card) = page();
     let mut wide = |p: &Project, t: f32| lit(&r.frame(p, t, 1.0).unwrap());
     let still = React { smooth: 0.0, size: 1.0, ..React::default() };
-    let mut set = |p: &mut Project, react: React| apply(p, Command::SetReact { id: card, react: Some(react) }).unwrap();
+    let set = |p: &mut Project, react: React| apply(p, Command::SetReact { id: card, react: Some(react) }).unwrap();
     for (part, low, high) in [(Part::Whole, 200, 200), (Part::Bass, 200, 100), (Part::Treble, 100, 200)] {
         set(&mut p, React { part, ..still.clone() });
         let seen = [0.2, 0.75, 1.5, 2.25, 3.5].map(|t| wide(&p, t).0);

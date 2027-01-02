@@ -22,6 +22,9 @@ Give slow motion to a moment with set_pace. Cut a clip with split, then remove_l
 Fill the picture with snow, rain, sparks, confetti, dust, bubbles or smoke with a particles layer of the canvas size. \
 Give a scene depth with the properties z, tilt_x and tilt_y, and move a camera through it with set_camera or \
 camera_keyframe; a far layer looks smaller, so make up for it with scale, and keep titles still with set_flags pinned. \
+Move layers together with set_parent, and use a control layer, which is not drawn, as the parent of several. \
+set_morphs turns a shape into others, set_text_path bends a text along a line, set_react moves a layer with the music, \
+and a wave layer draws the sound. \
 Change the canvas shape with resize, which refits every layer. \
 A project can have several pages, for slides, documents and booklets: add_page makes the next one and opens it, \
 and every other command works on the open page. layers, camera and the canvas size are those of the open page, \

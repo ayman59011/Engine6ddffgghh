@@ -713,7 +713,7 @@ impl App {
                     }
                 };
                 percent(t("يكبر", "Grows"), &mut r.size, (-90.0, 200.0, 25.0));
-                percent(t("يخفت عند الهدوء", "Fades when quiet"), &mut r.opacity, (0.0, 100.0, 0.0));
+                percent(t("يخفت عند الهدوء", "Dims if quiet"), &mut r.opacity, (0.0, 100.0, 0.0));
                 percent(t("يتوهج", "Glows"), &mut r.glow, (0.0, 200.0, 0.0));
                 changed |= number(ui, t("يدور", "Turns"), &mut r.turn, -180.0..=180.0, 0.0, "°");
                 let mut smooth = r.smooth * 100.0;
